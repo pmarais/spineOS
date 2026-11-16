@@ -1,0 +1,34 @@
+{
+  "about": "Fixture for 'seed --demo'. Every name and amount is invented. days_ago and at (local time) place each line before today. '+14d' in set.due and {+14d} in a text become dates near today. Workspaces get their numbers in the order of their first lines, so keep that order here.",
+  "by": "sam",
+  "workspaces": [
+    {"name": "Northside Bakery", "lines": [
+      {"days_ago": 12, "at": "09:00", "via": "human", "handle": "a1c9"},
+      {"days_ago": 12, "at": "09:02", "via": "human", "kind": "instruction", "handle": "b7e0", "text": "Track the bakery site. A new website, due {+14d}, 18,000, half paid up front."},
+      {"days_ago": 12, "at": "09:03", "via": "claude-code", "kind": "note", "handle": "c2d4", "ref": "b7e0", "session": "demo-session-1", "text": "Promise logged: a new website for 18,000, due {+14d}. The client says that the deposit of 9,000 is paid. No bank fact yet.", "set": {"promise": "A new website", "due": "+14d", "stage": "agreed", "owner": "sam", "next": "Ask for the page list.", "milestones": [{"label": "deposit", "amount": 9000, "status": "outstanding"}, {"label": "final", "amount": 9000, "status": "outstanding"}]}},
+      {"days_ago": 12, "at": "09:10", "via": "claude-code", "kind": "draft", "handle": "k3f9", "session": "demo-session-1", "text": "Please send me the list of pages that you want on the new site, and the text for each page if you have it.", "data": {"channel": "hand", "to": ["Northside Bakery"]}},
+      {"days_ago": 12, "at": "09:12", "via": "kernel", "kind": "decision", "handle": "d5f1", "ref": "k3f9", "text": "Yes to k3f9.", "data": {"answer": "yes"}},
+      {"days_ago": 12, "at": "09:13", "via": "kernel", "kind": "act", "handle": "e8a2", "ref": "k3f9", "text": "k3f9 handed. ok.", "data": {"result": "ok", "channel": "hand"}},
+      {"days_ago": 11, "at": "08:05", "via": "module:bank-csv", "kind": "fact", "handle": "f3b6", "text": "Credit 9,000, reference 0001.", "data": {"amount": 9000, "reference": "0001"}, "set": {"milestones": [{"label": "deposit", "amount": 9000, "status": "paid"}, {"label": "final", "amount": 9000, "status": "outstanding"}]}},
+      {"days_ago": 2, "at": "14:20", "via": "claude-code", "kind": "note", "handle": "g9c7", "session": "demo-session-2", "text": "The page list came by hand: Home, Menu, Orders, Contact. The build has started.", "set": {"stage": "working", "next": "Build the four pages."}}
+    ]},
+    {"name": "Lindiwe Cele logo", "lines": [
+      {"days_ago": 10, "at": "09:30", "via": "human", "handle": "u8w6"},
+      {"days_ago": 10, "at": "09:34", "via": "claude-code", "kind": "note", "handle": "v3x1", "session": "demo-session-6", "text": "Promise logged: a logo in three variants for 2,500.", "set": {"promise": "A logo in three variants", "stage": "agreed", "owner": "sam", "next": "Draw the three variants.", "milestones": [{"label": "full fee", "amount": 2500, "status": "outstanding"}]}},
+      {"days_ago": 6, "at": "13:10", "via": "human", "kind": "note", "handle": "w9y7", "text": "Three variants delivered by hand.", "set": {"stage": "delivered", "next": "Wait for the payment."}},
+      {"days_ago": 5, "at": "08:05", "via": "module:bank-csv", "kind": "fact", "handle": "x2z5", "text": "Credit 2,500, reference 0002.", "data": {"amount": 2500, "reference": "0002"}, "set": {"milestones": [{"label": "full fee", "amount": 2500, "status": "paid"}]}},
+      {"days_ago": 5, "at": "08:20", "via": "claude-code", "kind": "note", "handle": "y6a8", "session": "demo-session-7", "text": "Paid in full. Closed.", "set": {"stage": "closed", "next": "Nothing."}}
+    ]},
+    {"name": "Okoye Partners annual report", "lines": [
+      {"days_ago": 9, "at": "11:00", "via": "human", "handle": "r7p2"},
+      {"days_ago": 9, "at": "11:04", "via": "claude-code", "kind": "note", "handle": "s1t9", "session": "demo-session-5", "text": "Promise logged: the layout of the annual report. No date is agreed yet.", "set": {"promise": "The layout of the annual report", "stage": "working", "owner": "sam", "next": "Wait for the final figures from the client."}},
+      {"days_ago": 8, "at": "15:45", "via": "human", "kind": "note", "handle": "t5v4", "text": "Asked for the final figures by hand. No reply yet."}
+    ]},
+    {"name": "Harbour Street Dental", "lines": [
+      {"days_ago": 4, "at": "10:00", "via": "human", "handle": "h2k8"},
+      {"days_ago": 4, "at": "10:01", "via": "human", "kind": "instruction", "handle": "j4m3", "text": "New client: Harbour Street Dental. An online booking page, due {+5d}. 6,500 on delivery."},
+      {"days_ago": 4, "at": "10:03", "via": "claude-code", "kind": "note", "handle": "m6n5", "ref": "j4m3", "session": "demo-session-3", "text": "Promise logged: an online booking page for 6,500 on delivery, due {+5d}.", "set": {"promise": "An online booking page", "due": "+5d", "stage": "agreed", "owner": "sam", "next": "Send the quote for a written yes.", "milestones": [{"label": "on delivery", "amount": 6500, "status": "outstanding"}]}},
+      {"days_ago": 1, "at": "16:30", "via": "claude-code", "kind": "draft", "handle": "q4m1", "session": "demo-session-4", "text": "Here is the quote for the booking page: 6,500, payable on delivery by {+5d}. Please reply yes and I will start.", "data": {"channel": "hand", "to": ["Harbour Street Dental"]}}
+    ]}
+  ]
+}
