@@ -575,7 +575,8 @@ def days_text(due):
 def age_days(lines):
     stamps = [parse_ts(l.get("ts")) for l in lines]
     stamps = [s for s in stamps if s]
-    return (now_utc() - max(stamps)).days if stamps else None
+    # calendar days in local time: a line of yesterday evening is 1 day old
+    return (date.today() - max(stamps).astimezone().date()).days if stamps else None
 
 
 def render_show(ws_dir, lines, problems):
