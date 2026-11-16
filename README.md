@@ -5,7 +5,7 @@
 Durable, append-only operational state for humans and AI agents working together: what you promised, where every case stands, who did what, and the rules of execution. It survives every session, every operator, and every model swap.
 
 - **No API keys. No server. No dependencies.** One Python file (stdlib, 3.9+) operated by the agent CLI you already subscribe to: Claude Code, Grok CLI, Codex CLI, Cursor.
-- **Append-only by rule.** Current state is *folded* from the ledger (latest value per field, by timestamp) — it cannot drift, by construction.
+- **Append-only by rule.** Current state is *folded* from the ledger (latest value per field, by timestamp).
 - **Gated.** Irreversible actions (send, pay, publish, delete) wait for a recorded, single-use authorisation.
 - **Attributed.** Every write carries an author; owner and author are distinct.
 
@@ -37,8 +37,7 @@ python3 spine.py sync                 # commit ONLY this session's files, merge 
 python3 spine.py snapshot delivery-1  # pin the current state as a tag
 ```
 
-**Multi-agent, multi-machine, zero loss:** ledgers are append-only and union-merged (conflicts are
-impossible by construction), every write is journaled locally before it lands (`recover` replays),
+**Multi-agent, multi-machine, zero loss:** ledgers are append-only by rule and union-merged, so two appends do not conflict, every write is journaled locally before it lands (`recover` replays),
 sync commits only the files your session touched, and teams can run per-member branches with a
 manual admin `reconcile`. The design and its production scar tissue: [docs/sync-design.md](docs/sync-design.md).
 
@@ -67,14 +66,14 @@ Three realistic cases: an engagement in progress, a message staged at a gate awa
 | [`modules/research/`](modules/research) | The numbers ledger: every published quantity computed, recorded, re-derivable |
 | [`modules/docs-node/`](modules/docs-node) | Document skills: DOCX · PPTX · XLSX (Node 22, pinned) |
 | [`server/`](server) | Self-host kit: append-only git server, member identities, path RBAC, daily bundles — any Linux box with git + ssh |
-| [`tests/`](tests) | 24 golden tests: fold semantics, two-clone zero-loss convergence, manual reconcile, journal recovery, server RBAC, module contracts (full-body, union, dedupe, numbers gate) |
+| [`tests/`](tests) | 25 tests: fold semantics, two-clone zero-loss convergence, manual reconcile, journal recovery, server RBAC, module contracts (full-body, union, dedupe, numbers gate) |
 | [`BLUEPRINT.md`](BLUEPRINT.md) | The roadmap: SQLite backend, conformance levels, adapters |
 
 ## The five primitives
 
 1. **PROMISE** — the commitment, snapshotted at acceptance. Changes only when the deal changes, and the change is ledgered.
 2. **LEDGER** — append-only position record; state is folded, never authored.
-3. **LOG** — append-only action record; one verb writes both, so they cannot drift apart.
+3. **LOG** — append-only action record; one verb writes both.
 4. **RULES** — SPINE.md, read at boot; invariants carry their origin incidents, so the spine learns from every failure.
 5. **PROJECTIONS** — worklist, summaries, SITREPs: computed, never stored.
 
