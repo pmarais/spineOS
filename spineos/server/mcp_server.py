@@ -18,6 +18,7 @@ from spineos.models import (
     RuleTier,
     SpineError,
 )
+from spineos.onboard import onboard_records
 from spineos.server.auth import Authenticator, current_principal_var
 
 
@@ -293,6 +294,35 @@ def build_mcp_server(
                     c.model_dump()
                     for c in engine.search_history(p, node_id=node_id, query=query, limit=limit)
                 ],
+            }
+        )
+
+    @mcp.tool()
+    def spine_onboard_records(
+        records: list[dict[str, Any]],
+        source_system: str = "external",
+        root_node_id: str | None = None,
+        root_title: str | None = None,
+        exploratory: bool = True,
+        stage_signoff_gate: bool = True,
+        field_map: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Onboard structured records from an external system with SHA-256 provenance and sign-off gate."""
+        p = auth.resolve_active_mcp_principal()
+        return _run_tool(
+            lambda: {
+                "ok": True,
+                **onboard_records(
+                    engine,
+                    p,
+                    records=records,
+                    source_system=source_system,
+                    root_node_id=root_node_id,
+                    root_title=root_title,
+                    exploratory=exploratory,
+                    stage_signoff_gate=stage_signoff_gate,
+                    field_map=field_map,
+                ),
             }
         )
 

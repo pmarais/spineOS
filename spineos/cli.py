@@ -15,6 +15,8 @@ import uvicorn
 from spineos.engine import SpineEngine
 from spineos.lessons import seed_starter_rules
 from spineos.migrate_v1 import migrate_v1_directory
+from spineos.models import Principal
+from spineos.onboard import load_records_from_file, onboard_file_dump, onboard_records
 from spineos.portable import export_snapshot, import_snapshot, render_markdown_mirror
 from spineos.server.auth import Authenticator
 from spineos.server.http_api import create_app
@@ -103,6 +105,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_mig.add_argument("--tenant", default="default", help="Target v2 tenant ID")
     p_mig.add_argument("--owner", default="operator", help="Default owner actor_id")
 
+    p_onb = sub.add_parser(
+        "onboard",
+        help="Onboard structured exports (.csv/.tsv/.json/.jsonl) or raw file dumps (--from-dir)",
+    )
+    p_onb.add_argument("--tenant", default="default", help="Target tenant ID")
+    p_onb.add_argument("--actor", default="admin", help="Operator/owner actor_id")
+    src_group = p_onb.add_mutually_exclusive_group(required=True)
+    src_group.add_argument(
+        "--from-file",
+        default=None,
+        help="Path to structured .csv, .tsv, .json, or .jsonl export",
+    )
+    src_group.add_argument(
+        "--from-dir",
+        default=None,
+        help="Path to unstructured or mixed directory / dataroom file dump",
+    )
+    p_onb.add_argument("--source", default="external", help="Source system label (e.g. jira, linear, dataroom)")
+    p_onb.add_argument("--root-id", default=None, help="Intake root node_id")
+    p_onb.add_argument("--title", default=None, help="Optional intake root title")
+    p_onb.add_argument(
+        "--authoritative",
+        action="store_true",
+        help="Create authoritative nodes directly (default quarantines as exploratory=true)",
+    )
+    p_onb.add_argument(
+        "--unlocks-node",
+        default=None,
+        help="Optional downstream node_id locked by an epistemic stage-gate until onboarding passes",
+    )
+
     return parser
 
 
@@ -121,16 +154,20 @@ def main(argv: list[str] | None = None) -> int:
             raw_token=raw_token,
             allowed_roots=["*"],
         )
-        seeded_count = 0
+        seeded_kernels = 0
+        seeded_actions = 0
         if args.with_starter_rules:
-            seeded_count = len(seed_starter_rules(engine, principal))
+            seeded = seed_starter_rules(engine, principal)
+            seeded_kernels = sum(1 for r in seeded if r.tier == "kernel")
+            seeded_actions = sum(1 for r in seeded if r.tier == "action")
         print(
             json.dumps(
                 {
                     "tenant_id": principal.tenant_id,
                     "actor_id": principal.actor_id,
                     "role": principal.role,
-                    "seeded_kernel_rules": seeded_count,
+                    "seeded_kernel_rules": seeded_kernels,
+                    "seeded_action_rules": seeded_actions,
                     "bearer_token": raw_token,
                 },
                 indent=2,
@@ -202,6 +239,49 @@ def main(argv: list[str] | None = None) -> int:
             tenant_id=args.tenant,
             default_owner=args.owner,
         )
+        print(json.dumps(res, indent=2))
+        return 0
+
+    if args.command == "onboard":
+        existing_p = storage.get_one(args.tenant, "principals", {"actor_id": args.actor})
+        if existing_p is not None:
+            principal = Principal(
+                tenant_id=args.tenant,
+                actor_id=existing_p["actor_id"],
+                role=existing_p["role"],
+                allowed_roots=json.loads(existing_p["allowed_roots_json"]),
+                ed25519_pubkey=existing_p.get("ed25519_pubkey"),
+            )
+        else:
+            principal = Principal(
+                tenant_id=args.tenant,
+                actor_id=args.actor,
+                role="owner",
+                allowed_roots=["*"],
+            )
+
+        exploratory = not args.authoritative
+        if args.from_file:
+            recs = load_records_from_file(args.from_file)
+            res = onboard_records(
+                engine,
+                principal,
+                records=recs,
+                source_system=args.source,
+                root_node_id=args.root_id,
+                root_title=args.title,
+                exploratory=exploratory,
+            )
+        else:
+            res = onboard_file_dump(
+                engine,
+                principal,
+                dump_dir=args.from_dir,
+                intake_node_id=args.root_id or f"intake_{args.source}",
+                title=args.title,
+                exploratory=exploratory,
+                unlock_target_node_id=args.unlocks_node,
+            )
         print(json.dumps(res, indent=2))
         return 0
 

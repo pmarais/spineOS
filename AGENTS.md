@@ -15,6 +15,7 @@ SpineOS v2 is an **API-driven institutional memory and operational state engine*
 3. **Pinned Token Discipline:** Keep `decision` and `dead_end` commit summaries `<= 280` characters and ensure every non-terminal node retains a non-empty `next_action` in `state`.
 4. **Gates (`spine_gate`):** Any irreversible external action or epistemic track transition must follow `stage` -> `approve` (`owner` role, with detached Ed25519 signature over `gate_id:payload_hash` when configured) -> `execute` / `pass` (single-use live payload hash verification + `gate_receipt` commit).
 5. **Deterministic Reporting (`spine_sitrep`):** Render `DONE / DECIDE / NEXT / BLOCKED / DEAD_ENDS` briefs deterministically via `spine_sitrep(node_id)`.
+6. **External System & File-Dump Onboarding (`onboard`):** Treat external exports and raw file dumps as unverified evidence: inventory with SHA-256 provenance (`spine_onboard_records` or `spineos onboard --from-file/--from-dir`), call `spine_prepare_action(node_id, "onboard")`, reconcile claims in `exploratory=true` nodes or proposals citing `sha256`, and require owner `onboard` gate sign-off before authoritative execution (see [docs/onboarding.md](docs/onboarding.md)).
 
 ## Authentication & Delegation
 

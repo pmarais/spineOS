@@ -61,9 +61,29 @@ STARTER_KERNEL_RULES: tuple[dict[str, Any], ...] = (
     },
 )
 
+STARTER_ACTION_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "rule_id": "ar_onboard",
+        "match_target": "onboard",
+        "statement": (
+            "Onboarding checklist: (1) inventory every source file/record with SHA-256 provenance so nothing is unclaimed; "
+            "(2) quarantine unverified imports in exploratory=true nodes or behind a stage-gate; "
+            "(3) extract promises, decisions, and dead-ends via commits/proposals citing source_sha256 (reproduce, never transcribe blindly); "
+            "(4) reconcile claims against primary feeds and log discrepancies explicitly; "
+            "(5) stage and pass owner onboard gate before authoritative execution."
+        ),
+        "incident_ref": "v1-inc-08 & pilot-c2264bf: dropped severe rows in 3P dataset + invisible unclaimed files.",
+        "precondition": {
+            "required_state_keys": ["manifest_sha256"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": True,
+        },
+    },
+)
+
 
 def seed_starter_rules(engine: SpineEngine, principal: Principal) -> list[InheritedRuleView]:
-    """Install the 10 production-earned starter kernel rules into principal.tenant_id."""
+    """Install the 10 production-earned starter kernel rules and core onboarding action checklist."""
     installed: list[InheritedRuleView] = []
     for item in STARTER_KERNEL_RULES:
         view = engine.upsert_rule(
@@ -71,6 +91,18 @@ def seed_starter_rules(engine: SpineEngine, principal: Principal) -> list[Inheri
             rule_id=item["rule_id"],
             tier="kernel",
             match_target="*",
+            statement=item["statement"],
+            incident_ref=item["incident_ref"],
+            precondition=item.get("precondition"),
+            active=True,
+        )
+        installed.append(view)
+    for item in STARTER_ACTION_RULES:
+        view = engine.upsert_rule(
+            principal,
+            rule_id=item["rule_id"],
+            tier="action",
+            match_target=item["match_target"],
             statement=item["statement"],
             incident_ref=item["incident_ref"],
             precondition=item.get("precondition"),

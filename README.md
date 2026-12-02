@@ -7,6 +7,7 @@
 > **Documentation:**
 > - [Architecture & 8-Table ANSI Schema](docs/architecture.md)
 > - [Deployment, REST/MCP API & v1 Migration Guide](docs/deployment-and-api.md)
+> - [Onboarding from External Systems & Raw File Dumps](docs/onboarding.md)
 > - [Production Lessons & Starter Kernel Invariants](docs/lessons-learned.md)
 
 ---
@@ -57,6 +58,12 @@ uv pip install --python .venv/bin/python -e ".[postgres,dev]"
 # Migrate a plain-file v1 spine directory into v2
 .venv/bin/spineos --data-dir .spine_data migrate-v1 \
   --v1-dir legacy_v1/examples/demo_spine --tenant demo --owner jo
+
+# Onboard an external CSV/JSON export or raw folder/dataroom dump
+.venv/bin/spineos --data-dir .spine_data onboard \
+  --tenant acme --actor alice --from-file ./jira_export.csv --source jira
+.venv/bin/spineos --data-dir .spine_data onboard \
+  --tenant acme --actor alice --from-dir ./raw_dataroom --source dataroom
 ```
 
 ---
