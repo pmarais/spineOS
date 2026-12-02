@@ -1,6 +1,14 @@
-# SpineOS v2
+<p align="left">
+  <a href="https://spineos.dev">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+      <img alt="SpineOS v2 — Institutional Memory &amp; Operational State Engine" src="docs/assets/banner-light.svg" height="62">
+    </picture>
+  </a>
+</p>
 
-**SpineOS v2** is an Apache-2.0 open-source, API-driven institutional memory and operational state engine for multi-human, multi-agent, long-running complex programs (scientific R&D, litigation, engineering).
+**SpineOS v2** is an Apache-2.0 open-source, API-driven institutional memory and operational state engine for multi-human, multi-agent, long-running complex programs (scientific R&D, litigation, regulated finance, engineering) — [spineos.dev](https://spineos.dev).
 
 > Legacy plain-file v1 is preserved under [`legacy_v1/`](legacy_v1/) and tagged at `v1.0-plainfile` (and Slice-1 at `v1-redesign-slice1`).
 >
