@@ -11,7 +11,7 @@ from spineos.cli import main as cli_main
 from spineos.engine import SpineEngine
 from spineos.lessons import STARTER_KERNEL_RULES, seed_starter_rules
 from spineos.migrate_v1 import migrate_v1_directory
-from spineos.models import Principal
+from spineos.models import PreconditionFailedError, Principal
 from spineos.storage.sqlite import SQLiteBackend
 
 
@@ -155,3 +155,86 @@ def test_slice1_workspaces_migration_including_unanswered_draft_gates(tmp_path: 
     assert len(harbour.stage_gates) == 1
     assert harbour.stage_gates[0].status == "STAGED"
     assert harbour.stage_gates[0].action_verb == "send_draft"
+
+
+def test_fintech_sarb_rulepack_enforces_proportionality_popia_and_signoff_gate(
+    tmp_path: Path, capsys
+) -> None:
+    import pytest
+
+    data_dir = tmp_path / "sarb_db"
+    rc = cli_main(
+        [
+            "--data-dir",
+            str(data_dir),
+            "init",
+            "--tenant",
+            "sa_bank",
+            "--owner",
+            "cro_lead",
+            "--rulepack",
+            "fintech-sarb",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["rulepack"] == "fintech-sarb"
+    assert out["seeded_kernel_rules"] == 10
+    assert out["seeded_tag_rules"] == 5
+    assert out["seeded_action_rules"] == 3
+
+    engine = SpineEngine(SQLiteBackend(data_dir))
+    owner = Principal(tenant_id="sa_bank", actor_id="cro_lead", role="owner", allowed_roots=["*"])
+
+    engine.create_node(
+        owner,
+        node_id="credit_underwriting",
+        title="SME Automated Credit Scoring",
+        promise={"portfolio": "SME-ZAR-2027", "regulatory_regime": "SARB-PA-FSCA"},
+        tags=["risk:high", "popia:personal-data", "tprm:external-model"],
+        initial_state={"next_action": "Validate credit model"},
+    )
+
+    # 1. Missing POPIA / TPRM / High-Risk state keys or unexecuted high_risk_signoff gate -> rejected!
+    with pytest.raises(PreconditionFailedError):
+        engine.commit(
+            owner,
+            node_id="credit_underwriting",
+            expected_version=0,
+            kind="decision",
+            summary="Attempted deployment without POPIA residency or sign-off gate.",
+            patch={"next_action": "Deploy"},
+        )
+
+    # 2. Stage, approve, and execute high_risk_signoff gate -> writes v1 gate_receipt
+    payload = {"cohort": "SME-Tier-2", "max_exposure_usd": 50000}
+    g = engine.gate(
+        owner,
+        op="stage",
+        node_id="credit_underwriting",
+        gate_kind="action",
+        action_verb="high_risk_signoff",
+        criteria_or_payload=payload,
+    )
+    engine.gate(owner, op="approve", gate_id=g.gate_id)
+    engine.gate(owner, op="execute", gate_id=g.gate_id, criteria_or_payload=payload)
+
+    # 3. Commit with full SARB/POPIA/TPRM provenance keys now succeeds cleanly at v2!
+    c_ok = engine.commit(
+        owner,
+        node_id="credit_underwriting",
+        expected_version=1,
+        kind="decision",
+        summary="Approved SME credit scoring cohort under SARB high-risk sign-off.",
+        patch={
+            "model_identifier": "claude-4-credit-scorer-v2",
+            "fallback_model_provider": "gemini-local-vpc",
+            "accountable_executive": "cro_lead",
+            "fairness_check_ref": "MRM-AUDIT-2026-12",
+            "popia_lawful_basis": "s11(1)(b)_contractual_necessity",
+            "residency_region": "af-south-1",
+            "next_action": "Run weekly drift audit",
+        },
+    )
+    assert c_ok.node_version == 2
+    assert engine.doctor("sa_bank").healthy
