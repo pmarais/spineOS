@@ -20,6 +20,7 @@ from spineos.models import (
     RuleTier,
     SpineError,
 )
+from spineos.onboard import onboard_records
 from spineos.server.auth import Authenticator
 from spineos.server.mcp_server import AuthenticatedMCPASGIApp, build_mcp_server
 
@@ -113,6 +114,18 @@ class UpsertRuleRequest(BaseModel):
     incident_ref: str = ""
     precondition: dict[str, Any] | None = None
     active: bool = True
+
+
+class OnboardRecordsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    records: list[dict[str, Any]]
+    source_system: str = "external"
+    root_node_id: str | None = None
+    root_title: str | None = None
+    exploratory: bool = True
+    stage_signoff_gate: bool = True
+    field_map: dict[str, str] = Field(default_factory=dict)
 
 
 class _MCPPathDispatchMiddleware:
@@ -335,5 +348,22 @@ def create_app(engine: SpineEngine) -> FastAPI:
     @app.get("/v1/doctor")
     def api_doctor(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
         return engine.doctor(principal.tenant_id).model_dump()
+
+    @app.post("/v1/onboard/records", status_code=201)
+    def api_onboard_records(
+        body: OnboardRecordsRequest,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        return onboard_records(
+            engine,
+            principal,
+            records=body.records,
+            source_system=body.source_system,
+            root_node_id=body.root_node_id,
+            root_title=body.root_title,
+            exploratory=body.exploratory,
+            stage_signoff_gate=body.stage_signoff_gate,
+            field_map=body.field_map,
+        )
 
     return app

@@ -133,7 +133,10 @@ Configure your MCP client (Claude Code, Antigravity, Cursor, custom MCP SDK clie
 | **Upsert JIT Rule** | `POST /v1/rules` | `spine_upsert_rule` |
 | **Deterministic SITREP** | `GET /v1/nodes/{node_id}/sitrep` | `spine_sitrep` |
 | **FTS Step History Search** | `GET /v1/nodes/{node_id}/search?q=...` | `spine_search_history` |
+| **Onboard External Records** | `POST /v1/onboard/records` | `spine_onboard_records` |
 | **Integrity Doctor** | `GET /v1/doctor` | CLI / REST (`spineos doctor`) |
+
+> For onboarding external systems (Jira, Linear, ClickUp, CRM, LIMS) or raw folder/dataroom dumps (`spineos onboard --from-file` / `--from-dir`), see [docs/onboarding.md](onboarding.md).
 
 ---
 
