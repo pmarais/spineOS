@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 68" width="600" height="68" fill="none">
+  <g transform="translate(2, 6)">
+    <rect width="56" height="56" rx="12.5" fill="#1c664b"/>
+    <rect x="0.75" y="0.75" width="54.5" height="54.5" rx="11.75" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+    <g transform="scale(0.875)">
+      <rect x="30.25" y="9" width="3.5" height="46" rx="1.75" fill="#7fd0b2" fill-opacity="0.75"/>
+      <rect x="19" y="9" width="30" height="8.5" rx="4.25" fill="#faf8f3"/>
+      <rect x="14" y="21.5" width="27" height="8.5" rx="4.25" fill="#faf8f3"/>
+      <rect x="23" y="34" width="27" height="8.5" rx="4.25" fill="#faf8f3"/>
+      <rect x="15" y="46.5" width="30" height="8.5" rx="4.25" fill="#faf8f3"/>
+      <circle cx="32" cy="13.25" r="1.75" fill="#1c664b"/>
+      <circle cx="32" cy="25.75" r="1.75" fill="#1c664b"/>
+      <circle cx="32" cy="38.25" r="1.75" fill="#1c664b"/>
+      <circle cx="32" cy="50.75" r="1.75" fill="#1c664b"/>
+    </g>
+  </g>
+  <text x="74" y="34" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="26" font-weight="700" letter-spacing="-0.5">
+    <tspan fill="#1c664b">spine</tspan><tspan fill="#1c1f26">OS</tspan>
+  </text>
+  <rect x="200" y="15" width="128" height="24" rx="6" fill="#f2efe7" stroke="#cfc8b8" stroke-width="1"/>
+  <text x="264" y="31" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#494e5a">v2.0 · Apache-2.0</text>
+  <text x="75" y="54" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif" font-size="13" font-weight="500" fill="#5c616e">Institutional memory &amp; operational state engine · MCP + REST · zero embeddings</text>
+</svg>
