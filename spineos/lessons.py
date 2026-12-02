@@ -81,6 +81,112 @@ STARTER_ACTION_RULES: tuple[dict[str, Any], ...] = (
     },
 )
 
+# Regulated Financial Sector AI Governance Rulepack (aligned with SARB / PA / FSCA Dec 2026 paper)
+FINTECH_SARB_TAG_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "rule_id": "tr_sarb_risk_low",
+        "match_target": "risk:low",
+        "statement": (
+            "Low-risk AI tier (proportionality): run inside exploratory=true sandboxes or internal "
+            "analytical tracks; record model_identifier in state."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C01: risk-based proportionality tiering.",
+        "precondition": {
+            "required_state_keys": ["model_identifier"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sarb_risk_medium",
+        "match_target": "risk:medium",
+        "statement": (
+            "Medium-risk AI tier: autonomous agents submit proposals only (never direct commits); "
+            "state must record model_identifier and validation_ref."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C04: model risk management & validation.",
+        "precondition": {
+            "required_state_keys": ["model_identifier", "validation_ref"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sarb_risk_high",
+        "match_target": "risk:high",
+        "statement": (
+            "High-risk AI tier (credit, underwriting, pricing, customer-affecting acts): requires "
+            "named accountable_executive, fairness_check_ref, and an executed human-in-the-loop gate."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C06: meaningful human oversight & executive accountability.",
+        "precondition": {
+            "required_state_keys": ["model_identifier", "accountable_executive", "fairness_check_ref"],
+            "requires_executed_gate": "high_risk_signoff",
+            "requires_gate_staging": True,
+        },
+    },
+    {
+        "rule_id": "tr_sarb_popia_data",
+        "match_target": "popia:personal-data",
+        "statement": (
+            "POPIA & data governance: every node processing personal or customer financial data must "
+            "record popia_lawful_basis and residency_region."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C03: POPIA data lineage & residency.",
+        "precondition": {
+            "required_state_keys": ["popia_lawful_basis", "residency_region"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sarb_tprm_portability",
+        "match_target": "tprm:external-model",
+        "statement": (
+            "Third-party model concentration control: record fallback_model_provider and maintain "
+            "model-agnostic state in SpineOS so external LLM providers remain hot-swappable."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C08: third-party dependency & systemic concentration risk.",
+        "precondition": {
+            "required_state_keys": ["fallback_model_provider"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+)
+
+FINTECH_SARB_ACTION_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "rule_id": "ar_sarb_high_risk_signoff",
+        "match_target": "high_risk_signoff",
+        "statement": (
+            "High-risk financial decision gate: (1) verify input feature provenance & bias check; "
+            "(2) confirm explainability rationale for customer/supervisor audit; "
+            "(3) obtain owner Ed25519 signature over gate_id:payload_hash before execution."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C06: auditable human-in-the-loop intervention.",
+        "precondition": {
+            "required_state_keys": ["accountable_executive", "fairness_check_ref"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": True,
+        },
+    },
+    {
+        "rule_id": "ar_sarb_model_deploy",
+        "match_target": "model_deploy",
+        "statement": (
+            "Model / agent deployment checklist: verify MRM validation sign-off, drift thresholds, "
+            "dead_end failure modes from staging, and rollback provider before promoting to production."
+        ),
+        "incident_ref": "SARB-PA-FSCA-2026-C05: agentic post-deployment drift & MRM.",
+        "precondition": {
+            "required_state_keys": ["validation_ref", "fallback_model_provider"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": True,
+        },
+    },
+)
+
 
 def seed_starter_rules(engine: SpineEngine, principal: Principal) -> list[InheritedRuleView]:
     """Install the 10 production-earned starter kernel rules and core onboarding action checklist."""
@@ -109,4 +215,47 @@ def seed_starter_rules(engine: SpineEngine, principal: Principal) -> list[Inheri
             active=True,
         )
         installed.append(view)
+    return installed
+
+
+def seed_rulepack(
+    engine: SpineEngine,
+    principal: Principal,
+    rulepack: str,
+) -> list[InheritedRuleView]:
+    """Install starter kernel rules plus a named domain governance rulepack (e.g. 'fintech-sarb')."""
+    if rulepack not in ("starter", "fintech-sarb"):
+        from spineos.models import ValidationError
+
+        raise ValidationError(
+            f"Unknown rulepack {rulepack!r}; supported: 'starter', 'fintech-sarb'"
+        )
+    installed = seed_starter_rules(engine, principal)
+    if rulepack == "fintech-sarb":
+        for item in FINTECH_SARB_TAG_RULES:
+            installed.append(
+                engine.upsert_rule(
+                    principal,
+                    rule_id=item["rule_id"],
+                    tier="tag",
+                    match_target=item["match_target"],
+                    statement=item["statement"],
+                    incident_ref=item["incident_ref"],
+                    precondition=item["precondition"],
+                    active=True,
+                )
+            )
+        for item in FINTECH_SARB_ACTION_RULES:
+            installed.append(
+                engine.upsert_rule(
+                    principal,
+                    rule_id=item["rule_id"],
+                    tier="action",
+                    match_target=item["match_target"],
+                    statement=item["statement"],
+                    incident_ref=item["incident_ref"],
+                    precondition=item["precondition"],
+                    active=True,
+                )
+            )
     return installed

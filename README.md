@@ -8,6 +8,7 @@
 > - [Architecture & 8-Table ANSI Schema](docs/architecture.md)
 > - [Deployment, REST/MCP API & v1 Migration Guide](docs/deployment-and-api.md)
 > - [Onboarding from External Systems & Raw File Dumps](docs/onboarding.md)
+> - [Regulated Finance (SARB / PA / FSCA Agentic AI Reference Mapping)](docs/regulated-finance-sarb.md)
 > - [Production Lessons & Starter Kernel Invariants](docs/lessons-learned.md)
 
 ---

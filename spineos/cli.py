@@ -13,7 +13,7 @@ from pathlib import Path
 import uvicorn
 
 from spineos.engine import SpineEngine
-from spineos.lessons import seed_starter_rules
+from spineos.lessons import seed_rulepack, seed_starter_rules
 from spineos.migrate_v1 import migrate_v1_directory
 from spineos.models import Principal
 from spineos.onboard import load_records_from_file, onboard_file_dump, onboard_records
@@ -64,6 +64,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--with-starter-rules",
         action="store_true",
         help="Seed the 10 production-earned starter kernel invariants",
+    )
+    p_init.add_argument(
+        "--rulepack",
+        choices=["starter", "fintech-sarb"],
+        default=None,
+        help="Optional domain governance rulepack (e.g. 'fintech-sarb' for SARB/PA/FSCA AI controls)",
     )
 
     p_mint = sub.add_parser("token-mint", help="Mint a Bearer token for a principal")
@@ -163,10 +169,17 @@ def main(argv: list[str] | None = None) -> int:
             allowed_roots=["*"],
         )
         seeded_kernels = 0
+        seeded_tags = 0
         seeded_actions = 0
-        if args.with_starter_rules:
-            seeded = seed_starter_rules(engine, principal)
+        chosen_pack = args.rulepack or ("starter" if args.with_starter_rules else None)
+        if chosen_pack:
+            seeded = (
+                seed_starter_rules(engine, principal)
+                if chosen_pack == "starter"
+                else seed_rulepack(engine, principal, chosen_pack)
+            )
             seeded_kernels = sum(1 for r in seeded if r.tier == "kernel")
+            seeded_tags = sum(1 for r in seeded if r.tier == "tag")
             seeded_actions = sum(1 for r in seeded if r.tier == "action")
         print(
             json.dumps(
@@ -174,7 +187,9 @@ def main(argv: list[str] | None = None) -> int:
                     "tenant_id": principal.tenant_id,
                     "actor_id": principal.actor_id,
                     "role": principal.role,
+                    "rulepack": chosen_pack,
                     "seeded_kernel_rules": seeded_kernels,
+                    "seeded_tag_rules": seeded_tags,
                     "seeded_action_rules": seeded_actions,
                     "bearer_token": raw_token,
                 },
