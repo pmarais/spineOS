@@ -1,5 +1,15 @@
 .spine/
+.spine_data/
+.venv/
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+*.db
+*.db-wal
+*.db-shm
 .DS_Store
 /demo/

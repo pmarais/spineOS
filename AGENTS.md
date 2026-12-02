@@ -1,53 +1,29 @@
-# AGENTS.md — how any AI agent operates this repository
+# AGENTS.md — Operating SpineOS v2
 
-This repository is a **spine**: durable, append-only operational state for humans and AI working together. You (the agent) are the processor; this repo is the disk and the operating system. You need no API key and no server — just this repo and the CLI you are already running in.
+SpineOS v2 is an **API-driven institutional memory and operational state engine**. Models and humans interact strictly through the authenticated **REST API** or **Remote Streamable HTTP / stdio MCP tools**—never by mutating storage files directly.
 
-## Boot (do this first, every session)
+## Mandatory 3-Tier JIT Funnel
+
+1. **Tier 0 Boot (`spine_orient`):** Call first in every session. Inspect active `kernel` rules (`<=10`), non-terminal root/assigned nodes, stale contract counts, pending gates/proposals, and available `tag` and `action` rule names.
+2. **Tier 1 Vertical Slice (`spine_open_node(node_id)`):** Load ONLY the target node's vertical slice (`promise_chain`, `bound_contracts`, materialized `state`, pinned `decision`/`dead_end`/`promise_amend` commits, last 5 `step` commits, `stage_gates`, and inherited `tag` rules). Do not load sibling tracks unless assigned.
+3. **Tier 2 Micro-JIT (`spine_prepare_action(node_id, action_verb)`):** Call immediately before executing a domain action verb to retrieve action-specific checklists, declarative preconditions, and gate requirements.
+
+## State Mutation & Governance Invariants
+
+1. **Optimistic Concurrency (`spine_commit`):** Always pass the `expected_version` from `spine_open_node`. On `409 VERSION_CONFLICT` or `409 STALE_CONTRACT`, reconcile against the fresh `open_node` payload returned in the error response instead of blindly retrying.
+2. **Autonomous Agent Proposals (`spine_propose`):** Principals with `role="agent"` commit directly ONLY on `exploratory=true` nodes (automatically watermarked `_exploratory: true`). On authoritative nodes, submit changes via `spine_propose` for `owner`/`operator` promotion via `spine_review_proposal`.
+3. **Pinned Token Discipline:** Keep `decision` and `dead_end` commit summaries `<= 280` characters and ensure every non-terminal node retains a non-empty `next_action` in `state`.
+4. **Gates (`spine_gate`):** Any irreversible external action or epistemic track transition must follow `stage` -> `approve` (`owner` role, with detached Ed25519 signature over `gate_id:payload_hash` when configured) -> `execute` / `pass` (single-use live payload hash verification + `gate_receipt` commit).
+5. **Deterministic Reporting (`spine_sitrep`):** Render `DONE / DECIDE / NEXT / BLOCKED / DEAD_ENDS` briefs deterministically via `spine_sitrep(node_id)`.
+
+## Authentication & Delegation
+
+- Present `Authorization: Bearer <token>` on all HTTP REST (`/v1/*`) and Remote HTTP MCP (`/mcp`) requests (or `SPINE_TOKEN` in `--stdio` MCP mode).
+- When an `owner` or `operator` delegates to an agent session, pass `X-Spine-Delegated-Actor: agent:<name>` so commits record both `actor_id` (authenticated principal) and `author_id` (delegated creator).
+
+## Development & Integrity Verification
 
 ```bash
-python3 spine.py seed
+.venv/bin/pytest -v
+.venv/bin/spineos --data-dir .spine_data doctor --tenant <tenant_id>
 ```
-
-Read the output in full. It prints SPINE.md (the rules that bind you), the case index, the ranked worklist, and your contract as the agent.
-
-## The five things you must know
-
-1. **Load one case before acting on it:** `python3 spine.py show <case>`. Reason against its PROMISE (the deal): what do we owe, what do we await, what has gone unanswered?
-2. **Append after every substantive step:** `python3 spine.py append <case> --note "..."` (plus any changed fields: `--stage --owner --blocked-on --next --paid --action CODE`). One verb writes both the position ledger and the action log. **If it only exists in the conversation, it does not exist.**
-3. **Never edit history.** Ledger lines and log rows are append-only. A mistake is corrected by a newer line.
-4. **Gates:** anything irreversible (sending to an outside party, moving money, publishing, deleting) defaults to STAGE FOR REVIEW. Execute only on the operator's explicit authorisation, recorded first (`--action AUTH_GRANT`), consumed by the one action it authorises (`--action AUTH_CONSUME`). Never retry on an old authorisation.
-5. **Report in SITREP format only** (`python3 spine.py sitrep <case>` renders the skeleton; you complete DECIDE with options + trade-offs and NEXT in priority order). Controlled language: one idea per sentence, ≤25 words, no idioms.
-
-## Verbs
-
-```
-python3 spine.py seed                # boot: rules + index + worklist
-python3 spine.py new "<slug>"        # open a case
-python3 spine.py promise <case> ...  # write the deal snapshot (--force to change it, ledgered)
-python3 spine.py append <case> ...   # position + action, one verb
-python3 spine.py show <case>         # fold a case, human/LLM-legible
-python3 spine.py fold <case>         # same, JSON
-python3 spine.py worklist            # all open cases ranked P1/P2/P3
-python3 spine.py doctor              # drift detection
-python3 spine.py sitrep <case>       # report skeleton
-python3 spine.py sync                # commit ONLY this session's files, merge (never rebase), push
-python3 spine.py remote <git-url>    # give the spine its own private remote (public repo stays 'upstream')
-python3 spine.py snapshot [label]    # pin current state as a tag (deliveries, handovers)
-python3 spine.py recover             # replay journaled lines missing from ledgers (idempotent)
-python3 spine.py reconcile           # ADMIN, MANUAL: merge member branches into main
-```
-
-Sync is safe by construction: ledgers merge as unions (conflicts impossible), lines deduplicate by
-id, every write is journaled locally before it touches a ledger, and the choreography never rebases
-and never stashes. Details: docs/sync-design.md.
-
-## Attribution
-
-Every write is attributed. Ensure `SPINE_OPERATOR` is set (ask the operator if it is not); when you act on their behalf the convention is `agent:<operator>` via `--author`.
-
-## Where the detail lives
-
-- `SPINE.md` — the operating rules and invariants (the rules carry their origin stories; read them).
-- `routers/` — task-specific processes, one file per task type. Prime Rule: use the registered process, never invent one.
-- `docs/` — quickstart, concepts, example workflows.
-- `examples/demo_spine/` — a fully worked spine to learn from: `cd examples/demo_spine && python3 ../../spine.py seed`.
