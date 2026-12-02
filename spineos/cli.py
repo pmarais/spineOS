@@ -45,6 +45,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Directory for SQLite per-tenant .db files (default: .spine_data)",
     )
     parser.add_argument(
+        "--db",
+        default=None,
+        help="Optional SQLite .db path shorthand (uses parent directory as --data-dir)",
+    )
+    parser.add_argument(
         "--pg-dsn",
         default=None,
         help="Optional PostgreSQL DSN (overrides --data-dir)",
@@ -81,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve = sub.add_parser("serve", help="Run SpineOS v2 HTTP + Remote MCP server (or --stdio)")
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8080)
+    p_serve.add_argument("--db", dest="serve_db", default=None, help="Optional SQLite .db path shorthand")
     p_serve.add_argument("--stdio", action="store_true", help="Run MCP server over stdio")
 
     p_doc = sub.add_parser("doctor", help="Verify cryptographic hash chains and state parity")
@@ -142,7 +148,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    storage = build_storage(args.data_dir, args.pg_dsn)
+    db_shorthand = getattr(args, "serve_db", None) or getattr(args, "db", None)
+    eff_data_dir = str(Path(db_shorthand).parent) if db_shorthand else args.data_dir
+    storage = build_storage(eff_data_dir, args.pg_dsn)
     engine = SpineEngine(storage)
 
     if args.command == "init":
