@@ -9,7 +9,7 @@ import re
 import secrets
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +61,20 @@ _ACCOUNTS_DDL = (
     CREATE INDEX IF NOT EXISTS idx_memberships_tenant
     ON workspace_memberships(tenant_id, email)
     """,
+    """
+    CREATE TABLE IF NOT EXISTS device_auth_sessions (
+        device_id TEXT PRIMARY KEY,
+        user_code TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL,
+        email TEXT,
+        pending_token TEXT,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
 )
+
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def _utc_now() -> str:
@@ -421,3 +434,130 @@ class AccountStore:
                 f"User {email!r} does not have access to workspace {tenant_id!r}"
             )
         return membership
+
+    # ------------------------------------------------------------------
+    # Single-use browser device-code login (zero passwords in chat)
+    # ------------------------------------------------------------------
+
+    def create_device_session(self, *, ttl_seconds: int = 600) -> dict[str, Any]:
+        now_dt = datetime.now(timezone.utc)
+        expires_dt = now_dt + timedelta(seconds=ttl_seconds)
+        device_id = f"dev_{secrets.token_urlsafe(24)}"
+        p1 = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(4))
+        p2 = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(4))
+        user_code = f"{p1}-{p2}"
+
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "INSERT INTO device_auth_sessions"
+                    "(device_id, user_code, status, email, pending_token, expires_at, created_at) "
+                    "VALUES (?, ?, 'PENDING', NULL, NULL, ?, ?)",
+                    (device_id, user_code, expires_dt.isoformat(), now_dt.isoformat()),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
+        return {
+            "device_id": device_id,
+            "user_code": user_code,
+            "expires_in": ttl_seconds,
+            "expires_at": expires_dt.isoformat(),
+        }
+
+    def approve_device_session(
+        self, *, user_code: str, email: str, raw_token: str
+    ) -> dict[str, Any]:
+        clean_code = user_code.strip().upper()
+        now_dt = datetime.now(timezone.utc)
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT device_id, status, expires_at FROM device_auth_sessions "
+                    "WHERE user_code = ?",
+                    (clean_code,),
+                ).fetchone()
+                if row is None:
+                    raise ValidationError("Invalid or unknown sign-in code")
+                if datetime.fromisoformat(row["expires_at"]) < now_dt:
+                    conn.execute(
+                        "UPDATE device_auth_sessions SET status='EXPIRED', pending_token=NULL "
+                        "WHERE device_id = ?",
+                        (row["device_id"],),
+                    )
+                    conn.execute("COMMIT")
+                    raise ValidationError("This sign-in link has expired. Ask your chat for a new one.")
+                if row["status"] != "PENDING":
+                    raise ValidationError("This sign-in link has already been used.")
+                conn.execute(
+                    "UPDATE device_auth_sessions SET status='APPROVED', email=?, pending_token=? "
+                    "WHERE device_id = ?",
+                    (email, raw_token, row["device_id"]),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                conn.close()
+        return {"approved": True, "user_code": clean_code, "email": email}
+
+    def poll_device_session(self, *, device_id: str) -> dict[str, Any]:
+        now_dt = datetime.now(timezone.utc)
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT device_id, user_code, status, email, pending_token, expires_at "
+                    "FROM device_auth_sessions WHERE device_id = ?",
+                    (device_id,),
+                ).fetchone()
+                if row is None:
+                    raise AuthenticationError("Unknown device sign-in session")
+                if row["status"] == "PENDING":
+                    if datetime.fromisoformat(row["expires_at"]) < now_dt:
+                        conn.execute(
+                            "UPDATE device_auth_sessions SET status='EXPIRED' WHERE device_id = ?",
+                            (device_id,),
+                        )
+                        conn.execute("COMMIT")
+                        return {"status": "expired"}
+                    conn.execute("COMMIT")
+                    return {"status": "pending"}
+                if row["status"] == "APPROVED" and row["pending_token"]:
+                    token = row["pending_token"]
+                    email = row["email"]
+                    conn.execute(
+                        "UPDATE device_auth_sessions SET status='CONSUMED', pending_token=NULL "
+                        "WHERE device_id = ?",
+                        (device_id,),
+                    )
+                    conn.execute("COMMIT")
+                    return {
+                        "status": "approved",
+                        "email": email,
+                        "token": token,
+                        "workspaces": self.list_user_workspaces(email),
+                    }
+                conn.execute("COMMIT")
+                return {"status": row["status"].lower()}
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
+            finally:
+                conn.close()

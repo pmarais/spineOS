@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, Query, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from spineos.dogma import get_dogma, set_dogma
@@ -31,6 +31,7 @@ from spineos.models import (
 from spineos.onboard import onboard_records
 from spineos.server.accounts import AccountStore
 from spineos.server.auth import Authenticator
+from spineos.server.login_ui import render_login_page
 from spineos.server.mcp_server import AuthenticatedMCPASGIApp, build_mcp_server
 from spineos.storage.base import validate_tenant_id
 
@@ -44,39 +45,46 @@ def _slugify_workspace(email: str) -> str:
 
 
 def render_agent_boot_card(base_url: str) -> str:
-    """Compact (<450 tokens) self-describing Markdown handshake for zero-context LLMs."""
+    """Compact self-describing Markdown handshake + plain-English UX contract for LLMs."""
     base = base_url.rstrip("/")
-    return f"""# SpineOS v2 — Self-Describing Agent Boot Card
+    return f"""# SpineOS v2 — Agent Boot Card
 
-You have connected to a **SpineOS v2** institutional memory & operational state server at `{base}`.
+Server: `{base}` (MCP: `{base}/mcp`, OpenAPI: `{base}/openapi.json`).
 
-## 1. Authentication & Workspace Discovery
-- **Already have a workspace token (`spn_...`)?** Pass `Authorization: Bearer <token>` on `/v1/*` or MCP `{base}/mcp`.
-- **Using email login (personal & shared workspaces)?**
-  - Sign up: `POST {base}/v1/auth/register` `{{"email","password","display_name"}}` -> returns `spu_...` token + your personal workspace and any workspaces shared with your email.
-  - Sign in: `POST {base}/v1/auth/login` `{{"email","password"}}` -> returns `spu_...` token.
-  - List owned & shared workspaces: `GET {base}/v1/workspaces` (with `Authorization: Bearer spu_...`).
-  - Create a new workspace: `POST {base}/v1/workspaces` `{{"tenant_id","rulepack":"starter"}}`.
-  - Share a workspace or subtree by email: `POST {base}/v1/workspaces/{{tenant_id}}/share` `{{"email","role":"operator","allowed_roots":["*"]}}`.
-  - Select workspace on `/v1/*` or `/mcp`: pass header `X-Spine-Workspace: <tenant_id>`.
-- **If the user has not given credentials yet:** ask for their email+password (to sign in/register) or their `spn_...` / `spu_...` token first.
+## CRITICAL UX RULE — KEEP IT SIMPLE FOR THE USER
+- **Default to brief, plain, friendly English.** Hide all plumbing unless the user explicitly asks for verbose/technical details.
+- **NEVER** show terminal commands, `curl`, `python3`, JSON, HTTP status codes, headers, `/v1/...` paths, or raw tokens to the user.
+- **NEVER** ask the user to type a password in chat. Always use the **1-click browser sign-in** below.
 
-## 2. Interactive 3-Level Boot Protocol (Mandatory)
-1. **Group / Workspace Orient (Tier 0):** Call `GET {base}/v1/orient` (MCP: `spine_orient`). Present the numbered list of active projects/tracks (`[1]`, `[2]`, ...), pending gates/proposals, and stale contracts, then **ask which project to `/seed`**.
-2. **Project Central Dogma (`/dogma [id]`):** Read (`GET /v1/nodes/{{id}}/dogma`) or (`owner`-only) amend (`POST /v1/nodes/{{id}}/dogma`) the project root's thesis, non-goals, and inherited `dogma:<project>` invariants.
-3. **Per-Track Seed (`/seed <id_or_num>`):** Call `GET /v1/nodes/{{id}}` (`spine_open_node`) + `GET /v1/nodes/{{id}}/sitrep` (`spine_sitrep`) to load only that track's vertical slice.
+## 1. Zero-Friction Sign-In (Browser Device Flow)
+If you do not yet have a Bearer token (`spu_...` or `spn_...`):
+1. Call `POST {base}/v1/auth/device` -> returns `{{"device_id", "user_code", "login_url"}}`.
+2. Reply to the user in **one short sentence** with ONLY the clickable `login_url`:
+   > "Click here to sign in (or create an account): <login_url> — let me know once you're done."
+3. When the user says they are done, silently call `GET {base}/v1/auth/device/{{device_id}}` -> receives `{{"status":"approved","email","token":"spu_...","workspaces":[...]}}` (single-use; keep token in memory/session only).
+4. *(If the user already pasted an `spn_...` access code, use it directly with `Authorization: Bearer <token>`.)*
 
-## 3. Shorthand Commands to Honor
-- `/seed <id>` -> `open_node` + `sitrep`
-- `/dogma [id]` -> `GET` or `POST /v1/nodes/{{id}}/dogma`
-- `/prep <verb>` -> `POST /v1/nodes/{{id}}/prepare-action`
-- `/project new` -> `POST /v1/nodes`
-- `/project update` / `/decision` / `/dead-end` -> `POST /v1/nodes/{{id}}/commits` (with `expected_version` + `next_action`) or `/proposals` for `agent` role
-- `/sitrep [id]` -> `GET /v1/nodes/{{id}}/sitrep`
-- `/gate` -> `POST /v1/gates` · `/review` -> `POST /v1/proposals/{{id}}/review` · `/search` -> `GET /v1/nodes/{{id}}/search?q=...`
+## 2. Workspaces & Sharing (with `Authorization: Bearer spu_...`)
+- List owned & shared workspaces: `GET {base}/v1/workspaces`
+- Create a new workspace: `POST {base}/v1/workspaces` `{{"tenant_id","rulepack":"starter"}}`
+- Share a workspace or project by email: `POST {base}/v1/workspaces/{{tenant_id}}/share` `{{"email","role":"operator","allowed_roots":["*"]}}`
+- Target a workspace on `/v1/*` or `/mcp`: pass header `X-Spine-Workspace: <tenant_id>`.
 
-Remote Streamable HTTP MCP: `{base}/mcp` · OpenAPI spec: `{base}/openapi.json`
+## 3. Interactive 3-Level Project Flow
+1. **Orient:** Call `GET {base}/v1/orient` (MCP: `spine_orient`). Show a short, clean numbered list of projects/tracks and anything waiting for approval, then ask which one they want to open.
+2. **Central Dogma:** Read (`GET /v1/nodes/{{id}}/dogma`) or (`owner`-only) update (`POST /v1/nodes/{{id}}/dogma`) the project's core rules/mission.
+3. **Open / Work on a Project:** Call `GET /v1/nodes/{{id}}` + `GET /v1/nodes/{{id}}/sitrep`. Translate natural requests ("what's the status?", "save an update", "approve this", "share with Sarah") and shorthands (`/seed`, `/dogma`, `/sitrep`, `/project update`, `/decision`, `/dead-end`, `/gate`, `/review`) into API calls silently.
 """
+
+
+class DeviceCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: str = "login"
+    email: str
+    password: str
+    display_name: str | None = None
+    user_code: str | None = None
 
 
 class RegisterRequest(BaseModel):
@@ -367,6 +375,69 @@ def create_app(
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": "2.0.0"}
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page(code: str = Query(default="")) -> HTMLResponse:
+        return HTMLResponse(content=render_login_page(user_code=code))
+
+    @app.post("/v1/auth/device", status_code=201)
+    def api_auth_device_start(request: Request) -> dict[str, Any]:
+        base = str(request.base_url).rstrip("/")
+        session = account_store.create_device_session()
+        return {
+            **session,
+            "login_url": f"{base}/login?code={session['user_code']}",
+        }
+
+    @app.get("/v1/auth/device/{device_id}")
+    def api_auth_device_poll(device_id: str) -> dict[str, Any]:
+        return account_store.poll_device_session(device_id=device_id)
+
+    @app.post("/v1/auth/device/complete")
+    def api_auth_device_complete(body: DeviceCompleteRequest) -> dict[str, Any]:
+        if body.mode == "register":
+            reg = account_store.register_user(
+                email=body.email,
+                password=body.password,
+                display_name=body.display_name,
+            )
+            candidate_tid = _slugify_workspace(reg["email"])
+            if account_store.list_workspace_members(candidate_tid):
+                candidate_tid = f"{candidate_tid}-{secrets.token_hex(2)}"
+            _provision_workspace(
+                tenant_id=candidate_tid,
+                owner_email=reg["email"],
+                rulepack="starter",
+                mint_owner_token=False,
+            )
+            email = reg["email"]
+            raw_token = reg["token"]
+        elif body.mode == "login":
+            res = account_store.login_user(
+                email=body.email,
+                password=body.password,
+                label="browser-login",
+            )
+            email = res["email"]
+            raw_token = res["token"]
+        else:
+            raise ValidationError("mode must be 'login' or 'register'")
+
+        device_approved = False
+        if body.user_code:
+            account_store.approve_device_session(
+                user_code=body.user_code,
+                email=email,
+                raw_token=raw_token,
+            )
+            device_approved = True
+
+        return {
+            "ok": True,
+            "email": email,
+            "device_approved": device_approved,
+            "workspaces": account_store.list_user_workspaces(email),
+        }
 
     # ------------------------------------------------------------------
     # Email Identity, Personal Workspaces & Sharing

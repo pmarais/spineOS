@@ -34,14 +34,16 @@ def build_mcp_server(
         version="2.0.0",
         instructions=(
             "SpineOS v2 institutional memory & operational state engine. "
+            "UX RULE: Speak in brief, plain English; hide tool names, JSON, headers, and technical jargon "
+            "unless the user explicitly asks for verbose/technical details. "
             "Interactive 3-Level Boot Protocol: "
-            "(1) Group Orient (Tier 0): call spine_orient() first, present the numbered list of active "
-            "projects/tracks plus pending gates/proposals and stale contracts, and ask which project to /seed. "
+            "(1) Group Orient (Tier 0): call spine_orient() first, present a clean numbered list of active "
+            "projects/tracks plus anything waiting for decision, and ask which one to open. "
             "(2) Project Central Dogma: use spine_get_dogma(node_id) or owner-only spine_set_dogma(...) for /dogma. "
-            "(3) Per-Track Seed (Tier 1): on /seed <id>, call spine_open_node(id) + spine_sitrep(id). "
-            "Before acting, call spine_prepare_action(node_id, action_verb) (/prep). "
-            "Honor shorthand commands: /seed, /dogma, /prep, /project new, /project update, /decision, "
-            "/dead-end, /sitrep, /gate, /review, /search."
+            "(3) Per-Track Seed (Tier 1): on /seed <id> or when user picks a number, call spine_open_node(id) + spine_sitrep(id). "
+            "Before acting, call spine_prepare_action(node_id, action_verb) silently. "
+            "Honor both natural English requests and shorthands (/seed, /dogma, /prep, /project new, "
+            "/project update, /decision, /dead-end, /sitrep, /gate, /review, /search)."
         ),
     )
 
