@@ -212,3 +212,78 @@ def test_jit_funnel_token_bounds_on_150_rule_200_commit_fixture(tmp_path: Path) 
     assert report.healthy, report.issues
     assert report.checked_commits == 201
     assert report.checked_rules == 150
+
+
+def test_science_google_rulepack_and_status_jsonl_workspace_migration(tmp_path: Path) -> None:
+    """Verify the science-google rulepack and v1.5 workspace/STATUS.jsonl migration parity."""
+    import json
+    from spineos.lessons import seed_rulepack
+    from spineos.migrate_v1 import migrate_v1_directory
+
+    v15_root = tmp_path / "v15_repo"
+    spined_case = v15_root / "workspace" / "1001_SampleStudy"
+    dormant_case = v15_root / "workspace" / "0999_DormantUnspined"
+    spined_case.mkdir(parents=True)
+    dormant_case.mkdir(parents=True)
+
+    # Dormant folder with only headerless AUDIT_LOG.csv must be skipped automatically
+    (dormant_case / "AUDIT_LOG.csv").write_text("260501.0900,CREATE,in,out,C,legacy\n", encoding="utf-8")
+
+    (spined_case / "PROMISE.json").write_text(
+        json.dumps(
+            {
+                "client": "Dr Sample",
+                "type": "thesis+journal",
+                "scope": "Publication-format dissertation",
+                "total": 22000,
+            }
+        ),
+        encoding="utf-8",
+    )
+    status_lines = [
+        {
+            "ts": "2026-11-30T10:00:00+02:00",
+            "author": "claude:operator_a",
+            "owner": "operator_a",
+            "stage": "scheduled",
+            "blocked_on": ["us"],
+            "next": "Draft build contract",
+            "note": "Deposit settled; internal build started.",
+        },
+        {
+            "ts": "2026-12-01T14:30:00+02:00",
+            "author": "claude:operator_a",
+            "stage": "in_review",
+            "blocked_on": ["client"],
+            "next": "Await HREC certificate confirmation",
+            "note": "Proof sent; waiting on ethics clearance verification.",
+        },
+    ]
+    (spined_case / "STATUS.jsonl").write_text(
+        "\n".join(json.dumps(x) for x in status_lines) + "\n",
+        encoding="utf-8",
+    )
+
+    storage = SQLiteBackend(tmp_path / "spine_v2_data")
+    res = migrate_v1_directory(v15_root, storage, tenant_id="sci_lab", default_owner="director")
+    assert res["migrated_nodes"] == ["1001_SampleStudy"]
+    assert res["migrated_commits"] == 2
+    assert res["doctor_healthy"] is True
+
+    engine = SpineEngine(storage)
+    director = engine.register_principal(
+        tenant_id="sci_lab", actor_id="director", role="owner", raw_token="tok-sci-owner"
+    )
+    seeded = seed_rulepack(engine, director, "science-google")
+    assert any(r.rule_id == "tr_sci_claim_entailment" for r in seeded)
+    assert any(r.rule_id == "ar_sci_release_deliverable" for r in seeded)
+
+    opened = engine.open_node(director, node_id="1001_SampleStudy")
+    assert opened.node.status == "blocked"
+    assert set(opened.node.tags) == {"journal", "thesis"}
+    assert opened.recent_steps[-1].actor_id == "operator_a"
+    assert opened.recent_steps[-1].author_id == "claude:operator_a"
+
+    prep = engine.prepare_action(director, node_id="1001_SampleStudy", action_verb="release_deliverable")
+    assert prep.requires_gate is True
+    assert engine.doctor("sci_lab").healthy is True

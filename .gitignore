@@ -13,3 +13,4 @@ build/
 *.db-shm
 .DS_Store
 /demo/
+.licenses/

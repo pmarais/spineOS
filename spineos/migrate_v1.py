@@ -26,9 +26,18 @@ _GATE_HINT_RE = re.compile(r"\b(gated|auth_grant|stage\s*->|passes the gate)\b",
 def _map_v1_status(stage: str | None, blocked_on: Any) -> str:
     if stage in ("closed", "delivered", "done"):
         return "done"
-    if stage in ("cancelled", "abandoned"):
+    if stage in ("cancelled", "abandoned", "lost"):
         return "cancelled"
-    if blocked_on:
+    if isinstance(blocked_on, list):
+        external = [
+            x
+            for x in blocked_on
+            if str(x).strip().lower() not in ("", "none", "us", "philip", "martin", "operator")
+        ]
+        if external:
+            return "blocked"
+        return "open"
+    if blocked_on and str(blocked_on).strip().lower() not in ("", "none", "us"):
         return "blocked"
     return "open"
 
@@ -161,16 +170,20 @@ def _migrate_plainfile_cases(
     storage: StorageBackend,
     tenant_id: str,
     default_owner: str,
+    *,
+    require_spine_ledger_or_promise: bool = False,
 ) -> tuple[list[str], int]:
     case_dirs = sorted(
         d
         for d in cases_dir.iterdir()
         if d.is_dir()
         and not d.name.startswith(".")
+        and not d.name.startswith("_")
         and (
             (d / "PROMISE.json").is_file()
             or (d / "LEDGER.jsonl").is_file()
-            or (d / "LOG.csv").is_file()
+            or (d / "STATUS.jsonl").is_file()
+            or (not require_spine_ledger_or_promise and (d / "LOG.csv").is_file())
         )
     )
 
@@ -180,8 +193,16 @@ def _migrate_plainfile_cases(
     for cdir in case_dirs:
         node_id = cdir.name
         promise_path = cdir / "PROMISE.json"
-        ledger_path = cdir / "LEDGER.jsonl"
-        log_path = cdir / "LOG.csv"
+        ledger_path = (
+            cdir / "LEDGER.jsonl"
+            if (cdir / "LEDGER.jsonl").is_file()
+            else cdir / "STATUS.jsonl"
+        )
+        log_path = (
+            cdir / "LOG.csv"
+            if (cdir / "LOG.csv").is_file()
+            else cdir / "AUDIT_LOG.csv"
+        )
 
         promise: dict[str, Any] = {}
         if promise_path.is_file():
@@ -195,14 +216,16 @@ def _migrate_plainfile_cases(
 
         log_actions: list[dict[str, str]] = []
         if log_path.is_file():
-            with log_path.open("r", encoding="utf-8", newline="") as fh:
+            with log_path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
                 reader = csv.DictReader(fh)
                 for row in reader:
-                    log_actions.append(dict(row))
+                    log_actions.append({str(k): str(v or "") for k, v in row.items() if k is not None})
 
         tags: list[str] = []
         if isinstance(promise.get("type"), str) and promise["type"].strip():
-            tags.append(promise["type"].strip())
+            for part in promise["type"].split("+"):
+                if part.strip():
+                    tags.append(part.strip())
 
         title = promise.get("client") or node_id.replace("_", " ")
         if promise.get("scope"):
@@ -247,10 +270,10 @@ def _migrate_plainfile_cases(
             ts_utc = normalize_utc_iso(raw_ts) if raw_ts else utc_now_iso()
             latest_ts = ts_utc
 
-            raw_author = str(entry.get("author") or default_owner)
+            raw_author = str(entry.get("author") or entry.get("by") or default_owner)
             actor_id = (
                 raw_author.split(":", 1)[1]
-                if raw_author.startswith("agent:") and ":" in raw_author
+                if ":" in raw_author and raw_author.split(":", 1)[0] in ("agent", "claude", "cursor", "grok")
                 else raw_author
             )
             if entry.get("owner") is not None:
@@ -338,7 +361,9 @@ def _migrate_plainfile_cases(
             folded_state["next_action"] = f"Review migrated case {node_id}"
 
         if isinstance(folded_promise.get("type"), str) and folded_promise["type"].strip():
-            tags.append(folded_promise["type"].strip())
+            for part in folded_promise["type"].split("+"):
+                if part.strip():
+                    tags.append(part.strip())
 
         final_node_row = {
             **initial_node_row,
@@ -598,14 +623,19 @@ def migrate_v1_directory(
     default_owner: str = "operator",
     import_rules: bool = True,
 ) -> dict[str, Any]:
-    """Import a v1 plain-file spine (cases/) or redesign slice-1 spine (workspaces/) into v2."""
+    """Import a v1 plain-file spine (cases/ or workspace/) or redesign slice-1 spine (workspaces/) into v2."""
     validate_tenant_id(tenant_id)
     root = Path(v1_root)
     cases_dir = root / "cases"
+    workspace_singular_dir = root / "workspace"
     workspaces_dir = root / "workspaces"
-    if not cases_dir.is_dir() and not workspaces_dir.is_dir():
+    if (
+        not cases_dir.is_dir()
+        and not workspace_singular_dir.is_dir()
+        and not workspaces_dir.is_dir()
+    ):
         raise ValidationError(
-            f"Neither cases/ (v1.0-plainfile) nor workspaces/ (slice-1) found at {root}"
+            f"Neither cases/, workspace/ (v1/v1.5 plainfile), nor workspaces/ (slice-1) found at {root}"
         )
 
     storage.init_tenant(tenant_id)
@@ -632,6 +662,17 @@ def migrate_v1_directory(
             )
             migrated_nodes.extend(c_nodes)
             migrated_commits += c_commits
+
+        if workspace_singular_dir.is_dir():
+            ws1_nodes, ws1_commits = _migrate_plainfile_cases(
+                workspace_singular_dir,
+                storage,
+                tenant_id,
+                default_owner,
+                require_spine_ledger_or_promise=True,
+            )
+            migrated_nodes.extend(ws1_nodes)
+            migrated_commits += ws1_commits
 
         if workspaces_dir.is_dir():
             w_nodes, w_commits, w_gates = _migrate_slice1_workspaces(

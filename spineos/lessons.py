@@ -188,6 +188,182 @@ FINTECH_SARB_ACTION_RULES: tuple[dict[str, Any], ...] = (
 )
 
 
+# Scientific R&D & Academic Production Rulepack (Google / Scholar / DeepMind / Antigravity Science)
+SCIENCE_GOOGLE_TAG_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "rule_id": "tr_sci_central_dogma",
+        "match_target": "science:central-dogma",
+        "statement": (
+            "Central Dogma (DNA -> mRNA -> Protein): author standalone Markdown elements using [@citekey] "
+            "and table CSVs; assemble multi-output deliverables strictly via compile lists (never cut/stitch "
+            "rendered docs); freeze analysis scripts and emit a single canonical numbers_sha256."
+        ),
+        "incident_ref": "sci-dogma-01: stitched course headings & dual-precision table/figure drift.",
+        "precondition": {
+            "required_state_keys": ["format_contract_locked"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sci_claim_entailment",
+        "match_target": "science:claim-verified",
+        "statement": (
+            "Claim-level entailment standard (Scholar / OpenAlex / PubMed / CrossRef + Antigravity citation-checker): "
+            "DOI resolution alone is insufficient; verify attributed empirical claims against full-text PDFs/XML "
+            "with zero unresolved MAJOR_INCONSISTENCY or unsupported claims (citation_audit_sha256)."
+        ),
+        "incident_ref": "sci-cite-02: 10/10 false protocol claims & 67 misattributions passed HTTP-200 DOI lints.",
+        "precondition": {
+            "required_state_keys": ["citation_audit_sha256"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sci_ethics_privacy",
+        "match_target": "privacy:clinical-ethics",
+        "statement": (
+            "Clinical ethics & POPIA/HIPAA control: multimodally verify HREC/IRB clearance number, expiry date, "
+            "and approved verbatim title from primary certificate PDFs/embedded media (ethics_verified_ref); "
+            "enforce 18-identifier de-identification and data residency."
+        ),
+        "incident_ref": "sci-ethics-03: swapped HREC certificate at release, lapsed IRB, and scanned-media title drift.",
+        "precondition": {
+            "required_state_keys": ["ethics_verified_ref"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sci_correction_redline",
+        "match_target": "type:correction",
+        "statement": (
+            "Supervised revision & redline substrate rule: reverse-transcribe baseline faithfully, map 100% of "
+            "reviewer/examiner comments in a comment ledger (comment_ledger_closed), retain >=50% client paragraphs "
+            "with OOXML tracked changes, and scrub docProps/core.xml on double-blind venues."
+        ),
+        "incident_ref": "sci-redline-04: fresh rewrite lost 109 examiner comments; 221/428 DOCXs leaked dc:creator.",
+        "precondition": {
+            "required_state_keys": ["comment_ledger_closed"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "tr_sci_molecular_deepmind",
+        "match_target": "science:molecular",
+        "statement": (
+            "Translational genomics, structural biology & pharmacology ground-truth rule: verify genetic variants, "
+            "protein folds, and drug-target claims against DeepMind & primary APIs (AlphaGenome, AlphaFold, ClinVar, "
+            "gnomAD, OpenTargets, ChEMBL) in exploratory tracks before authoring prose."
+        ),
+        "incident_ref": "sci-deepmind-05: computational ground-truth verification for molecular/translational studies.",
+        "precondition": {
+            "required_state_keys": ["molecular_ground_truth_ref"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+)
+
+SCIENCE_GOOGLE_ACTION_RULES: tuple[dict[str, Any], ...] = (
+    {
+        "rule_id": "ar_sci_build_contract",
+        "match_target": "build_contract",
+        "statement": (
+            "Pre-drafting Build Contract checklist (00_FORMAT, 02_MANIFEST, 03_READINESS): (1) bind versioned "
+            "institution/venue contracts; (2) lock verbatim title, aim, objectives, and required_sections with "
+            "source provenance; (3) halt drafting while any never_defaults readiness fact (target_venue, ethics_ref, "
+            "cohort_n, corrections_mode, dataset) is open."
+        ),
+        "incident_ref": "sci-contract-01: 60% of post-v1 rework traced to unasked readiness facts & unwritten format specs.",
+        "precondition": {
+            "required_state_keys": ["format_contract_locked", "readiness_open_count"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "ar_sci_lit_verify",
+        "match_target": "lit_search_verify",
+        "statement": (
+            "Google/Antigravity Literature & Entailment Cascade: (1) run scripted OpenAlex + PubMed/PMC + EuropePMC "
+            "+ Scholar search saving JSON query logs; (2) fetch full-text PDFs/XML via paper-finder with SHA-256; "
+            "(3) extract bounding-box segments via paper-processing and synthesis tables via dataset-curator; "
+            "(4) run citation-checker + citation-check-viewer sidecar to verify metadata & claim entailment."
+        ),
+        "incident_ref": "sci-cite-02: prose search DOI hallucinations, broken XML parsers, and unsupported claims.",
+        "precondition": {
+            "required_state_keys": ["citation_audit_sha256"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "ar_sci_data_reconcile",
+        "match_target": "data_reconcile_stats",
+        "statement": (
+            "Statistical Reproduction & Canonical NUMBERS.json checklist: (1) reproduce raw dataset vs prior "
+            "statistician outputs in an exploratory=true node; (2) verify normality, denominators, units, effect "
+            "sizes, and 95% CIs; (3) record contradictions explicitly; (4) freeze script emitting numbers_sha256 "
+            "for both tables and figure_lint-audited plots."
+        ),
+        "incident_ref": "sci-stats-03: p=0.0195 missed in analyst prose, TTP hours/days swap, and 2dp vs raw plot drift.",
+        "precondition": {
+            "required_state_keys": ["numbers_sha256"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "ar_sci_review_loop",
+        "match_target": "review_loop",
+        "statement": (
+            "Parallel 3-Lens Scientific Review & Concision Loop: run independent low-context subagents on Markdown "
+            "(peer-review referee report, scholar-evaluation 8-dim >=4/5, scientific-critical-thinking GRADE/RoB) "
+            "followed by 4th-pass Concision Lens; re-verify any added citations; escalate to owner if >3 rounds."
+        ),
+        "incident_ref": "sci-review-04: pre-render content convergence & concision discipline.",
+        "precondition": {
+            "required_state_keys": ["scholar_eval_min_score"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": False,
+        },
+    },
+    {
+        "rule_id": "ar_sci_qa_audit",
+        "match_target": "qa_audit",
+        "statement": (
+            "Independent Non-Builder 17-Check QA Gate: a separate QA actor (never the builder) verifies manifest "
+            "closure, artifact_lint (INTERNAL/TOOLCITE/backticks/cite-seq), citation-checker 0 unsupported claims, "
+            "edit_lint >=50% paragraph retention, blinded docProps scrub, and HTML-Proof-to-DOCX reference parity."
+        ),
+        "incident_ref": "sci-qa-05: self-certified builders missed Proof-vs-DOCX citation divergence & leaked metadata.",
+        "precondition": {
+            "required_state_keys": ["qa_audit_sha256"],
+            "requires_executed_gate": None,
+            "requires_gate_staging": True,
+        },
+    },
+    {
+        "rule_id": "ar_sci_release_deliverable",
+        "match_target": "release_deliverable",
+        "statement": (
+            "Cryptographic Final Release Gate: confirm 100% bank-posted settlement (bank_settlement_uuid, never POP "
+            "screenshot alone), release qa_audit_sha256, unwatermarked deliverable_sha256, AS_SENT archive, and "
+            "consume single-use Ed25519 owner-approved release_deliverable gate."
+        ),
+        "incident_ref": "sci-release-06: un-gated email release loophole & premature pre-settlement PDF send.",
+        "precondition": {
+            "required_state_keys": ["bank_settlement_uuid", "qa_audit_sha256", "deliverable_sha256"],
+            "requires_executed_gate": "release_deliverable",
+            "requires_gate_staging": True,
+        },
+    },
+)
+
+
 def seed_starter_rules(engine: SpineEngine, principal: Principal) -> list[InheritedRuleView]:
     """Install the 10 production-earned starter kernel rules and core onboarding action checklist."""
     installed: list[InheritedRuleView] = []
@@ -223,39 +399,47 @@ def seed_rulepack(
     principal: Principal,
     rulepack: str,
 ) -> list[InheritedRuleView]:
-    """Install starter kernel rules plus a named domain governance rulepack (e.g. 'fintech-sarb')."""
-    if rulepack not in ("starter", "fintech-sarb"):
+    """Install starter kernel rules plus a named domain governance rulepack."""
+    if rulepack not in ("starter", "fintech-sarb", "science-google"):
         from spineos.models import ValidationError
 
         raise ValidationError(
-            f"Unknown rulepack {rulepack!r}; supported: 'starter', 'fintech-sarb'"
+            f"Unknown rulepack {rulepack!r}; supported: 'starter', 'fintech-sarb', 'science-google'"
         )
     installed = seed_starter_rules(engine, principal)
+    tag_pack: tuple[dict[str, Any], ...] = ()
+    action_pack: tuple[dict[str, Any], ...] = ()
     if rulepack == "fintech-sarb":
-        for item in FINTECH_SARB_TAG_RULES:
-            installed.append(
-                engine.upsert_rule(
-                    principal,
-                    rule_id=item["rule_id"],
-                    tier="tag",
-                    match_target=item["match_target"],
-                    statement=item["statement"],
-                    incident_ref=item["incident_ref"],
-                    precondition=item["precondition"],
-                    active=True,
-                )
+        tag_pack = FINTECH_SARB_TAG_RULES
+        action_pack = FINTECH_SARB_ACTION_RULES
+    elif rulepack == "science-google":
+        tag_pack = SCIENCE_GOOGLE_TAG_RULES
+        action_pack = SCIENCE_GOOGLE_ACTION_RULES
+
+    for item in tag_pack:
+        installed.append(
+            engine.upsert_rule(
+                principal,
+                rule_id=item["rule_id"],
+                tier="tag",
+                match_target=item["match_target"],
+                statement=item["statement"],
+                incident_ref=item["incident_ref"],
+                precondition=item["precondition"],
+                active=True,
             )
-        for item in FINTECH_SARB_ACTION_RULES:
-            installed.append(
-                engine.upsert_rule(
-                    principal,
-                    rule_id=item["rule_id"],
-                    tier="action",
-                    match_target=item["match_target"],
-                    statement=item["statement"],
-                    incident_ref=item["incident_ref"],
-                    precondition=item["precondition"],
-                    active=True,
-                )
+        )
+    for item in action_pack:
+        installed.append(
+            engine.upsert_rule(
+                principal,
+                rule_id=item["rule_id"],
+                tier="action",
+                match_target=item["match_target"],
+                statement=item["statement"],
+                incident_ref=item["incident_ref"],
+                precondition=item["precondition"],
+                active=True,
             )
+        )
     return installed
