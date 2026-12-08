@@ -1,28 +1,135 @@
-"""FastAPI REST API and Remote HTTP MCP mount for SpineOS v2."""
+"""FastAPI REST API, email auth/workspaces, self-describing boot card, and Remote HTTP MCP mount."""
 
 from __future__ import annotations
 
+import re
+import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Query
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, Header, Query, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from spineos.dogma import get_dogma, set_dogma
 from spineos.engine import SpineEngine
+from spineos.lessons import seed_rulepack
 from spineos.models import (
     CommitKind,
     GateKind,
     GateOp,
     NodeStatus,
+    PermissionDeniedError,
     Principal,
     ProposalReviewAction,
+    Role,
     RuleTier,
     SpineError,
+    ValidationError,
 )
 from spineos.onboard import onboard_records
+from spineos.server.accounts import AccountStore
 from spineos.server.auth import Authenticator
 from spineos.server.mcp_server import AuthenticatedMCPASGIApp, build_mcp_server
+from spineos.storage.base import validate_tenant_id
+
+
+def _slugify_workspace(email: str) -> str:
+    local = email.split("@", 1)[0].lower()
+    slug = re.sub(r"[^a-z0-9_-]+", "-", local).strip("-_")
+    if not slug or not slug[0].isalnum():
+        slug = f"ws-{secrets.token_hex(3)}"
+    return f"{slug}-space"[:64]
+
+
+def render_agent_boot_card(base_url: str) -> str:
+    """Compact (<450 tokens) self-describing Markdown handshake for zero-context LLMs."""
+    base = base_url.rstrip("/")
+    return f"""# SpineOS v2 — Self-Describing Agent Boot Card
+
+You have connected to a **SpineOS v2** institutional memory & operational state server at `{base}`.
+
+## 1. Authentication & Workspace Discovery
+- **Already have a workspace token (`spn_...`)?** Pass `Authorization: Bearer <token>` on `/v1/*` or MCP `{base}/mcp`.
+- **Using email login (personal & shared workspaces)?**
+  - Sign up: `POST {base}/v1/auth/register` `{{"email","password","display_name"}}` -> returns `spu_...` token + your personal workspace and any workspaces shared with your email.
+  - Sign in: `POST {base}/v1/auth/login` `{{"email","password"}}` -> returns `spu_...` token.
+  - List owned & shared workspaces: `GET {base}/v1/workspaces` (with `Authorization: Bearer spu_...`).
+  - Create a new workspace: `POST {base}/v1/workspaces` `{{"tenant_id","rulepack":"starter"}}`.
+  - Share a workspace or subtree by email: `POST {base}/v1/workspaces/{{tenant_id}}/share` `{{"email","role":"operator","allowed_roots":["*"]}}`.
+  - Select workspace on `/v1/*` or `/mcp`: pass header `X-Spine-Workspace: <tenant_id>`.
+- **If the user has not given credentials yet:** ask for their email+password (to sign in/register) or their `spn_...` / `spu_...` token first.
+
+## 2. Interactive 3-Level Boot Protocol (Mandatory)
+1. **Group / Workspace Orient (Tier 0):** Call `GET {base}/v1/orient` (MCP: `spine_orient`). Present the numbered list of active projects/tracks (`[1]`, `[2]`, ...), pending gates/proposals, and stale contracts, then **ask which project to `/seed`**.
+2. **Project Central Dogma (`/dogma [id]`):** Read (`GET /v1/nodes/{{id}}/dogma`) or (`owner`-only) amend (`POST /v1/nodes/{{id}}/dogma`) the project root's thesis, non-goals, and inherited `dogma:<project>` invariants.
+3. **Per-Track Seed (`/seed <id_or_num>`):** Call `GET /v1/nodes/{{id}}` (`spine_open_node`) + `GET /v1/nodes/{{id}}/sitrep` (`spine_sitrep`) to load only that track's vertical slice.
+
+## 3. Shorthand Commands to Honor
+- `/seed <id>` -> `open_node` + `sitrep`
+- `/dogma [id]` -> `GET` or `POST /v1/nodes/{{id}}/dogma`
+- `/prep <verb>` -> `POST /v1/nodes/{{id}}/prepare-action`
+- `/project new` -> `POST /v1/nodes`
+- `/project update` / `/decision` / `/dead-end` -> `POST /v1/nodes/{{id}}/commits` (with `expected_version` + `next_action`) or `/proposals` for `agent` role
+- `/sitrep [id]` -> `GET /v1/nodes/{{id}}/sitrep`
+- `/gate` -> `POST /v1/gates` · `/review` -> `POST /v1/proposals/{{id}}/review` · `/search` -> `GET /v1/nodes/{{id}}/search?q=...`
+
+Remote Streamable HTTP MCP: `{base}/mcp` · OpenAPI spec: `{base}/openapi.json`
+"""
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    password: str
+    display_name: str | None = None
+    create_personal_workspace: bool = True
+    workspace_id: str | None = None
+    rulepack: str | None = "starter"
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    password: str
+    label: str = "login"
+
+
+class CreateWorkspaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_id: str
+    rulepack: str | None = "starter"
+    mint_owner_token: bool = False
+
+
+class ShareWorkspaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str
+    role: Role = "operator"
+    allowed_roots: list[str] = Field(default_factory=lambda: ["*"])
+
+
+class MintWorkspaceTokenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actor_id: str
+    role: Role = "agent"
+    allowed_roots: list[str] = Field(default_factory=lambda: ["*"])
+    ed25519_pubkey: str | None = None
+
+
+class SetDogmaRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thesis: str | None = None
+    non_goals: list[str] | None = None
+    invariants: list[str] | None = None
+    summary: str | None = None
 
 
 class CreateNodeRequest(BaseModel):
@@ -146,9 +253,20 @@ class _MCPPathDispatchMiddleware:
         await self.app(scope, receive, send)
 
 
-def create_app(engine: SpineEngine) -> FastAPI:
+def create_app(
+    engine: SpineEngine,
+    accounts: AccountStore | None = None,
+) -> FastAPI:
     """Construct the SpineOS v2 FastAPI REST server + mounted Remote HTTP MCP endpoint."""
-    auth = Authenticator(engine.storage)
+    account_store = accounts
+    if account_store is None:
+        storage_dir = getattr(engine.storage, "data_dir", None)
+        if storage_dir is not None:
+            account_store = AccountStore(storage_dir)
+        else:
+            account_store = AccountStore(Path(".spine_data"))
+
+    auth = Authenticator(engine.storage, accounts=account_store)
     initial_mcp = build_mcp_server(engine, authenticator=auth)
     mcp_holder: dict[str, AuthenticatedMCPASGIApp] = {
         "asgi": AuthenticatedMCPASGIApp(initial_mcp, authenticator=auth)
@@ -169,14 +287,259 @@ def create_app(engine: SpineEngine) -> FastAPI:
     app.add_middleware(_MCPPathDispatchMiddleware, mcp_holder=mcp_holder)
 
     require_principal = auth.fastapi_dependency()
+    require_user = auth.user_dependency()
+
+    def _provision_workspace(
+        *,
+        tenant_id: str,
+        owner_email: str,
+        rulepack: str | None = "starter",
+        mint_owner_token: bool = False,
+    ) -> dict[str, Any]:
+        validate_tenant_id(tenant_id)
+        engine.storage.init_tenant(tenant_id)
+        seeded: list[str] = []
+        if rulepack:
+            owner_p = Principal(
+                tenant_id=tenant_id,
+                actor_id=owner_email,
+                role="owner",
+                allowed_roots=["*"],
+            )
+            seeded = [r.rule_id for r in seed_rulepack(engine, owner_p, rulepack)]
+        membership = account_store.grant_membership(
+            email=owner_email,
+            tenant_id=tenant_id,
+            role="owner",
+            allowed_roots=["*"],
+            shared_by=owner_email,
+        )
+        out: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "role": "owner",
+            "allowed_roots": ["*"],
+            "seeded_rules": seeded,
+            "membership": membership,
+        }
+        if mint_owner_token:
+            raw_tok = f"spn_{secrets.token_urlsafe(24)}"
+            engine.register_principal(
+                tenant_id=tenant_id,
+                actor_id=owner_email,
+                role="owner",
+                raw_token=raw_tok,
+                allowed_roots=["*"],
+            )
+            out["owner_token"] = raw_tok
+        return out
+
+    def _resolve_workspace_principal(
+        *,
+        tenant_id: str,
+        authorization: str | None,
+        delegated_actor: str | None,
+    ) -> Principal:
+        principal = auth.resolve_bearer(
+            authorization=authorization,
+            delegated_actor=delegated_actor,
+            workspace=tenant_id,
+        )
+        if principal.tenant_id != tenant_id:
+            raise PermissionDeniedError(
+                f"Token is scoped to workspace {principal.tenant_id!r}, not {tenant_id!r}"
+            )
+        return principal
 
     @app.exception_handler(SpineError)
     async def handle_spine_error(_request, exc: SpineError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
 
+    @app.get("/", response_class=PlainTextResponse)
+    @app.get("/AGENTS.md", response_class=PlainTextResponse)
+    @app.get("/connect", response_class=PlainTextResponse)
+    def agent_boot_card(request: Request) -> PlainTextResponse:
+        base_url = str(request.base_url).rstrip("/")
+        return PlainTextResponse(
+            content=render_agent_boot_card(base_url),
+            media_type="text/markdown; charset=utf-8",
+        )
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok", "version": "2.0.0"}
+
+    # ------------------------------------------------------------------
+    # Email Identity, Personal Workspaces & Sharing
+    # ------------------------------------------------------------------
+
+    @app.post("/v1/auth/register", status_code=201)
+    def api_auth_register(body: RegisterRequest) -> dict[str, Any]:
+        reg = account_store.register_user(
+            email=body.email,
+            password=body.password,
+            display_name=body.display_name,
+        )
+        created_ws: dict[str, Any] | None = None
+        if body.create_personal_workspace:
+            candidate_tid = body.workspace_id or _slugify_workspace(reg["email"])
+            # Avoid colliding with another user's existing workspace if auto-generated
+            if not body.workspace_id and account_store.list_workspace_members(candidate_tid):
+                candidate_tid = f"{candidate_tid}-{secrets.token_hex(2)}"
+            created_ws = _provision_workspace(
+                tenant_id=candidate_tid,
+                owner_email=reg["email"],
+                rulepack=body.rulepack,
+                mint_owner_token=False,
+            )
+        workspaces = account_store.list_user_workspaces(reg["email"])
+        return {
+            "email": reg["email"],
+            "display_name": reg["display_name"],
+            "token": reg["token"],
+            "personal_workspace": created_ws["tenant_id"] if created_ws else None,
+            "workspaces": workspaces,
+        }
+
+    @app.post("/v1/auth/login")
+    def api_auth_login(body: LoginRequest) -> dict[str, Any]:
+        return account_store.login_user(
+            email=body.email,
+            password=body.password,
+            label=body.label,
+        )
+
+    @app.get("/v1/auth/me")
+    def api_auth_me(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+        workspaces = account_store.list_user_workspaces(user["email"])
+        return {
+            "email": user["email"],
+            "display_name": user["display_name"],
+            "workspaces": workspaces,
+        }
+
+    @app.get("/v1/workspaces")
+    def api_list_workspaces(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+        workspaces = account_store.list_user_workspaces(user["email"])
+        return {
+            "email": user["email"],
+            "owned": [w for w in workspaces if w["ownership"] == "owned"],
+            "shared_with_me": [w for w in workspaces if w["ownership"] == "shared"],
+            "workspaces": workspaces,
+        }
+
+    @app.post("/v1/workspaces", status_code=201)
+    def api_create_workspace(
+        body: CreateWorkspaceRequest,
+        user: dict[str, Any] = Depends(require_user),
+    ) -> dict[str, Any]:
+        validate_tenant_id(body.tenant_id)
+        existing_members = account_store.list_workspace_members(body.tenant_id)
+        if existing_members:
+            raise ValidationError(
+                f"Workspace {body.tenant_id!r} already exists; choose a different tenant_id",
+                code="WORKSPACE_EXISTS",
+            )
+        return _provision_workspace(
+            tenant_id=body.tenant_id,
+            owner_email=user["email"],
+            rulepack=body.rulepack,
+            mint_owner_token=body.mint_owner_token,
+        )
+
+    @app.post("/v1/workspaces/{tenant_id}/share")
+    def api_share_workspace(
+        tenant_id: str,
+        body: ShareWorkspaceRequest,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        x_spine_delegated_actor: str | None = Header(
+            default=None, alias="X-Spine-Delegated-Actor"
+        ),
+    ) -> dict[str, Any]:
+        principal = _resolve_workspace_principal(
+            tenant_id=tenant_id,
+            authorization=authorization,
+            delegated_actor=x_spine_delegated_actor,
+        )
+        if principal.role != "owner":
+            raise PermissionDeniedError("Only workspace owners can share access")
+        membership = account_store.grant_membership(
+            email=body.email,
+            tenant_id=tenant_id,
+            role=body.role,
+            allowed_roots=body.allowed_roots,
+            shared_by=principal.actor_id,
+        )
+        return {"shared": True, "membership": membership}
+
+    @app.delete("/v1/workspaces/{tenant_id}/share/{email}")
+    def api_revoke_share(
+        tenant_id: str,
+        email: str,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        x_spine_delegated_actor: str | None = Header(
+            default=None, alias="X-Spine-Delegated-Actor"
+        ),
+    ) -> dict[str, Any]:
+        principal = _resolve_workspace_principal(
+            tenant_id=tenant_id,
+            authorization=authorization,
+            delegated_actor=x_spine_delegated_actor,
+        )
+        if principal.role != "owner":
+            raise PermissionDeniedError("Only workspace owners can revoke access")
+        removed = account_store.revoke_membership(email=email, tenant_id=tenant_id)
+        return {"revoked": removed, "tenant_id": tenant_id, "email": email.strip().lower()}
+
+    @app.get("/v1/workspaces/{tenant_id}/members")
+    def api_list_workspace_members(
+        tenant_id: str,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        x_spine_delegated_actor: str | None = Header(
+            default=None, alias="X-Spine-Delegated-Actor"
+        ),
+    ) -> dict[str, Any]:
+        principal = _resolve_workspace_principal(
+            tenant_id=tenant_id,
+            authorization=authorization,
+            delegated_actor=x_spine_delegated_actor,
+        )
+        if principal.role not in ("owner", "operator"):
+            raise PermissionDeniedError("Only owner or operator principals can list members")
+        return {
+            "tenant_id": tenant_id,
+            "members": account_store.list_workspace_members(tenant_id),
+        }
+
+    @app.post("/v1/workspaces/{tenant_id}/tokens", status_code=201)
+    def api_mint_workspace_token(
+        tenant_id: str,
+        body: MintWorkspaceTokenRequest,
+        authorization: str | None = Header(default=None, alias="Authorization"),
+        x_spine_delegated_actor: str | None = Header(
+            default=None, alias="X-Spine-Delegated-Actor"
+        ),
+    ) -> dict[str, Any]:
+        principal = _resolve_workspace_principal(
+            tenant_id=tenant_id,
+            authorization=authorization,
+            delegated_actor=x_spine_delegated_actor,
+        )
+        if principal.role != "owner":
+            raise PermissionDeniedError("Only workspace owners can mint scoped tokens")
+        raw_tok = f"spn_{secrets.token_urlsafe(24)}"
+        rec = engine.register_principal(
+            tenant_id=tenant_id,
+            actor_id=body.actor_id,
+            role=body.role,
+            raw_token=raw_tok,
+            allowed_roots=body.allowed_roots,
+            ed25519_pubkey=body.ed25519_pubkey,
+        )
+        return {**rec.model_dump(), "token": raw_tok}
+
+    # ------------------------------------------------------------------
+    # Core 3-Tier JIT, Dogma, State Mutation & Governance API
+    # ------------------------------------------------------------------
 
     @app.get("/v1/orient")
     def api_orient(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
@@ -208,6 +571,29 @@ def create_app(engine: SpineEngine) -> FastAPI:
         principal: Principal = Depends(require_principal),
     ) -> dict[str, Any]:
         return engine.open_node(principal, node_id=node_id).model_dump()
+
+    @app.get("/v1/nodes/{node_id}/dogma")
+    def api_get_dogma(
+        node_id: str,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        return get_dogma(engine, principal, node_id=node_id)
+
+    @app.post("/v1/nodes/{node_id}/dogma")
+    def api_set_dogma(
+        node_id: str,
+        body: SetDogmaRequest,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        return set_dogma(
+            engine,
+            principal,
+            node_id=node_id,
+            thesis=body.thesis,
+            non_goals=body.non_goals,
+            invariants=body.invariants,
+            summary=body.summary,
+        )
 
     @app.post("/v1/nodes/{node_id}/prepare-action")
     def api_prepare_action(

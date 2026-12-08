@@ -8,6 +8,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 
+from spineos.dogma import get_dogma, set_dogma
 from spineos.engine import SpineEngine
 from spineos.models import (
     CommitKind,
@@ -32,9 +33,15 @@ def build_mcp_server(
         name="spineos-v2",
         version="2.0.0",
         instructions=(
-            "SpineOS v2 institutional memory engine. Always start with spine_orient(), "
-            "then spine_open_node(node_id), and spine_prepare_action(node_id, action_verb) "
-            "before calling spine_commit, spine_propose, or spine_gate."
+            "SpineOS v2 institutional memory & operational state engine. "
+            "Interactive 3-Level Boot Protocol: "
+            "(1) Group Orient (Tier 0): call spine_orient() first, present the numbered list of active "
+            "projects/tracks plus pending gates/proposals and stale contracts, and ask which project to /seed. "
+            "(2) Project Central Dogma: use spine_get_dogma(node_id) or owner-only spine_set_dogma(...) for /dogma. "
+            "(3) Per-Track Seed (Tier 1): on /seed <id>, call spine_open_node(id) + spine_sitrep(id). "
+            "Before acting, call spine_prepare_action(node_id, action_verb) (/prep). "
+            "Honor shorthand commands: /seed, /dogma, /prep, /project new, /project update, /decision, "
+            "/dead-end, /sitrep, /gate, /review, /search."
         ),
     )
 
@@ -326,6 +333,37 @@ def build_mcp_server(
             }
         )
 
+    @mcp.tool()
+    def spine_get_dogma(node_id: str) -> dict[str, Any]:
+        """Read the project root's Central Dogma (thesis, non-goals, inherited dogma:<root> invariants, contracts)."""
+        p = auth.resolve_active_mcp_principal()
+        return _run_tool(lambda: {"ok": True, **get_dogma(engine, p, node_id=node_id)})
+
+    @mcp.tool()
+    def spine_set_dogma(
+        node_id: str,
+        thesis: str | None = None,
+        non_goals: list[str] | None = None,
+        invariants: list[str] | None = None,
+        summary: str | None = None,
+    ) -> dict[str, Any]:
+        """Owner-only: amend a project root's Central Dogma and propagate invariants via dogma:<root> tag rules."""
+        p = auth.resolve_active_mcp_principal()
+        return _run_tool(
+            lambda: {
+                "ok": True,
+                **set_dogma(
+                    engine,
+                    p,
+                    node_id=node_id,
+                    thesis=thesis,
+                    non_goals=non_goals,
+                    invariants=invariants,
+                    summary=summary,
+                ),
+            }
+        )
+
     return mcp
 
 
@@ -357,6 +395,7 @@ class AuthenticatedMCPASGIApp:
             principal = self.authenticator.resolve_bearer(
                 authorization=headers.get("authorization"),
                 delegated_actor=headers.get("x-spine-delegated-actor"),
+                workspace=headers.get("x-spine-workspace"),
             )
         except SpineError as exc:
             body = json.dumps(exc.to_dict()).encode("utf-8")

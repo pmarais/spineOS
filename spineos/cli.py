@@ -12,15 +12,18 @@ from pathlib import Path
 
 import uvicorn
 
+from spineos.client_cli import execute_universal_command, register_universal_subparsers
+from spineos.dogma import get_dogma, set_dogma
 from spineos.engine import SpineEngine
 from spineos.lessons import seed_rulepack, seed_starter_rules
 from spineos.migrate_v1 import migrate_v1_directory
-from spineos.models import Principal
+from spineos.models import Principal, SpineError
 from spineos.onboard import load_records_from_file, onboard_file_dump, onboard_records
 from spineos.portable import export_snapshot, import_snapshot, render_markdown_mirror
 from spineos.server.auth import Authenticator
 from spineos.server.http_api import create_app
 from spineos.server.mcp_server import build_mcp_server
+from spineos.skill_installer import ALL_SKILL_TARGETS, install_skills_for_target
 from spineos.storage.base import StorageBackend
 from spineos.storage.sqlite import SQLiteBackend
 
@@ -54,6 +57,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional PostgreSQL DSN (overrides --data-dir)",
     )
+    parser.add_argument(
+        "-p",
+        "--profile",
+        default=None,
+        help="Named server/tenant connection profile from profiles.json (for client commands)",
+    )
+    parser.add_argument(
+        "--profiles-file",
+        default=None,
+        help="Optional path to profiles.json (defaults to ~/.config/spineos/profiles.json)",
+    )
+    parser.add_argument(
+        "--delegated-actor",
+        default=None,
+        help="Optional X-Spine-Delegated-Actor override (e.g. agent:gemini)",
+    )
 
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -67,9 +86,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_init.add_argument(
         "--rulepack",
-        choices=["starter", "fintech-sarb"],
+        choices=["starter", "fintech-sarb", "science-google"],
         default=None,
-        help="Optional domain governance rulepack (e.g. 'fintech-sarb' for SARB/PA/FSCA AI controls)",
+        help="Optional domain governance rulepack (e.g. 'fintech-sarb', 'science-google')",
     )
 
     p_mint = sub.add_parser("token-mint", help="Mint a Bearer token for a principal")
@@ -148,16 +167,218 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional downstream node_id locked by an epistemic stage-gate until onboarding passes",
     )
 
+    p_skills = sub.add_parser(
+        "install-skills",
+        help="Install versioned spineos-v2-* skills into user-global agent configs outside Git",
+    )
+    p_skills.add_argument(
+        "--target",
+        choices=[*ALL_SKILL_TARGETS, "all"],
+        default="antigravity",
+        help="Agent platform target (default: antigravity)",
+    )
+    p_skills.add_argument(
+        "--dest",
+        default=None,
+        help="Optional explicit destination root (only valid with a single --target)",
+    )
+    p_skills.add_argument(
+        "--check-repo",
+        action="append",
+        default=[],
+        help="Existing repository path(s) whose .claude/.agents/.github skills must not collide",
+    )
+    p_skills.add_argument(
+        "--spine-bin",
+        default=None,
+        help="Explicit spineos executable path embedded in SKILL.md",
+    )
+    p_skills.add_argument(
+        "--allow-git-workspace",
+        action="store_true",
+        help="Allow writing inside a Git repo (automatically adds local .git/info/exclude rule)",
+    )
+    p_skills.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow overwriting an existing unmanaged directory",
+    )
+
+    p_group = sub.add_parser(
+        "group",
+        help="Group root operations (e.g. 'group init' to bootstrap a group tenant + tokens)",
+    )
+    group_sub = p_group.add_subparsers(dest="group_action", required=True)
+    p_ginit = group_sub.add_parser(
+        "init",
+        help="Initialize a group root tenant with kernel rules, master+agent tokens, and connect card",
+    )
+    p_ginit.add_argument("group_id", help="Group / tenant ID (e.g. chreod, acme)")
+    p_ginit.add_argument("--owner", required=True, help="Master owner actor_id or email")
+    p_ginit.add_argument("--agent", default="worker_agent", help="Default scoped agent actor_id")
+    p_ginit.add_argument(
+        "--rulepack",
+        choices=["starter", "fintech-sarb", "science-google"],
+        default="starter",
+        help="Starter or domain governance rulepack (default: starter)",
+    )
+    p_ginit.add_argument(
+        "--url",
+        default="http://127.0.0.1:8420",
+        help="Server URL printed in the zero-context connect prompt",
+    )
+
+    p_dogma = sub.add_parser(
+        "dogma",
+        help="Inspect or amend a project root's Central Dogma (inherited by all child tracks)",
+    )
+    dogma_sub = p_dogma.add_subparsers(dest="dogma_action", required=True)
+    p_dshow = dogma_sub.add_parser("show", help="Show the Central Dogma governing a node/project")
+    p_dshow.add_argument("node_id", help="Project root or child node_id")
+    p_dshow.add_argument("--tenant", default="default", help="Tenant ID")
+    p_dshow.add_argument("--actor", default="admin", help="Actor ID")
+
+    p_dset = dogma_sub.add_parser(
+        "set", help="Amend a project root's Central Dogma (owner-only, propagated via dogma:<root>)"
+    )
+    p_dset.add_argument("node_id", help="Project root or child node_id")
+    p_dset.add_argument("--tenant", default="default", help="Tenant ID")
+    p_dset.add_argument("--owner", default="admin", help="Owner actor_id")
+    p_dset.add_argument("--thesis", default=None, help="Core project thesis & falsifiable goal")
+    p_dset.add_argument(
+        "--non-goal",
+        action="append",
+        dest="non_goals",
+        default=None,
+        help="Explicit non-goal (repeatable)",
+    )
+    p_dset.add_argument(
+        "--invariant",
+        action="append",
+        dest="invariants",
+        default=None,
+        help="Non-negotiable invariant rule inherited by all child tracks (repeatable)",
+    )
+    p_dset.add_argument("--summary", default=None, help="Commit summary for promise_amend")
+
+    register_universal_subparsers(sub)
     return parser
+
+
+_UNIVERSAL_CLIENT_COMMANDS = frozenset(
+    {"profile", "seed", "project", "node", "prep", "gate", "review", "contract"}
+)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "install-skills":
+        if args.dest and args.target == "all":
+            print(
+                json.dumps(
+                    {"ok": False, "error": "--dest cannot be combined with --target all"},
+                    indent=2,
+                ),
+                file=sys.stderr,
+            )
+            return 1
+        targets = list(ALL_SKILL_TARGETS) if args.target == "all" else [args.target]
+        dest_path = Path(args.dest).expanduser() if args.dest else None
+        try:
+            results = [
+                install_skills_for_target(
+                    t,  # type: ignore[arg-type]
+                    dest_root=dest_path,
+                    spine_bin=args.spine_bin,
+                    allow_git_workspace=args.allow_git_workspace,
+                    force=args.force,
+                    check_repos=args.check_repo or None,
+                )
+                for t in targets
+            ]
+        except SpineError as exc:
+            print(json.dumps({"ok": False, **exc.to_dict()}, indent=2), file=sys.stderr)
+            return 1
+        print(json.dumps({"ok": True, "results": results}, indent=2))
+        return 0
+
+    if args.command in _UNIVERSAL_CLIENT_COMMANDS:
+        pf_path = Path(args.profiles_file).expanduser() if args.profiles_file else None
+        return execute_universal_command(args, profiles_path=pf_path)
+
     db_shorthand = getattr(args, "serve_db", None) or getattr(args, "db", None)
     eff_data_dir = str(Path(db_shorthand).parent) if db_shorthand else args.data_dir
     storage = build_storage(eff_data_dir, args.pg_dsn)
     engine = SpineEngine(storage)
+
+    if args.command == "group" and args.group_action == "init":
+        owner_token = f"spn_{secrets.token_urlsafe(24)}"
+        agent_token = f"spn_{secrets.token_urlsafe(24)}"
+        owner_p = engine.register_principal(
+            tenant_id=args.group_id,
+            actor_id=args.owner,
+            role="owner",
+            raw_token=owner_token,
+            allowed_roots=["*"],
+        )
+        engine.register_principal(
+            tenant_id=args.group_id,
+            actor_id=args.agent,
+            role="agent",
+            raw_token=agent_token,
+            allowed_roots=["*"],
+        )
+        seeded = seed_rulepack(engine, owner_p, args.rulepack)
+        base_url = args.url.rstrip("/")
+        print(
+            json.dumps(
+                {
+                    "group_id": args.group_id,
+                    "owner": args.owner,
+                    "agent": args.agent,
+                    "rulepack": args.rulepack,
+                    "seeded_rules": [r.rule_id for r in seeded],
+                    "owner_token": owner_token,
+                    "agent_token": agent_token,
+                    "connect_prompt": (
+                        f"Meet SpineOS at {base_url} (token: {owner_token}). "
+                        "Run orient and ask which project to /seed."
+                    ),
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    if args.command == "dogma":
+        if args.dogma_action == "show":
+            p = Principal(
+                tenant_id=args.tenant,
+                actor_id=args.actor,
+                role="owner",
+                allowed_roots=["*"],
+            )
+            print(json.dumps(get_dogma(engine, p, node_id=args.node_id), indent=2))
+            return 0
+        if args.dogma_action == "set":
+            p = Principal(
+                tenant_id=args.tenant,
+                actor_id=args.owner,
+                role="owner",
+                allowed_roots=["*"],
+            )
+            out = set_dogma(
+                engine,
+                p,
+                node_id=args.node_id,
+                thesis=args.thesis,
+                non_goals=args.non_goals,
+                invariants=args.invariants,
+                summary=args.summary,
+            )
+            print(json.dumps(out, indent=2))
+            return 0
 
     if args.command == "init":
         raw_token = f"spn_{secrets.token_urlsafe(24)}"
