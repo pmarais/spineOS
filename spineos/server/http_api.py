@@ -52,7 +52,7 @@ def render_agent_boot_card(base_url: str) -> str:
 Server: `{base}` (MCP: `{base}/mcp`, OpenAPI: `{base}/openapi.json`).
 
 ## CRITICAL UX RULE — KEEP IT SIMPLE FOR THE USER
-- **Default to brief, plain, friendly English.** Hide all plumbing unless the user explicitly asks for verbose/technical details.
+- **Default to brief, plain, friendly English.** Use familiar terms: **Workspace**, **Project**, **Playbook** (how a project works), **Status**, **Decision**, **Approval**. Avoid internal jargon ("Central Dogma", "OCC", "node", "tenant", "SITREP") unless the user asks for technical/verbose details.
 - **NEVER** show terminal commands, `curl`, `python3`, JSON, HTTP status codes, headers, `/v1/...` paths, or raw tokens to the user.
 - **NEVER** ask the user to type a password in chat. Always use the **1-click browser sign-in** below.
 
@@ -71,9 +71,9 @@ If you do not yet have a Bearer token (`spu_...` or `spn_...`):
 - Target a workspace on `/v1/*` or `/mcp`: pass header `X-Spine-Workspace: <tenant_id>`.
 
 ## 3. Interactive 3-Level Project Flow
-1. **Orient:** Call `GET {base}/v1/orient` (MCP: `spine_orient`). Show a short, clean numbered list of projects/tracks and anything waiting for approval, then ask which one they want to open.
-2. **Central Dogma (Workflow & Rules of Engagement):** Read (`GET /v1/nodes/{{id}}/dogma`) or (`owner`-only) update (`POST /v1/nodes/{{id}}/dogma`) the project's directional `pipeline` (e.g. `Literature -> Axiomatic Facts -> Conclusions -> Opinions`), `rules_of_engagement`, and `forbidden` shortcuts—inherited automatically by every child track.
-3. **Open / Work on a Project:** Call `GET /v1/nodes/{{id}}` + `GET /v1/nodes/{{id}}/sitrep`. Translate natural requests ("what's the status?", "save an update", "approve this", "share with Sarah") and shorthands (`/seed`, `/dogma`, `/sitrep`, `/project update`, `/decision`, `/dead-end`, `/gate`, `/review`) into API calls silently.
+1. **Orient:** Call `GET {base}/v1/orient` (MCP: `spine_orient`). Show a short, clean numbered list of projects and anything waiting for approval, then ask which one they want to open.
+2. **Project Playbook (Workflow & Rules of Engagement):** Read (`GET /v1/nodes/{{id}}/playbook`, alias `/dogma`) or (`owner`-only) update (`POST /v1/nodes/{{id}}/playbook`) the project's step-by-step `pipeline` (e.g. `Research -> Verified Facts -> Conclusions -> Client Report`), `rules_of_engagement`, and `forbidden` shortcuts—inherited automatically by every sub-task.
+3. **Open / Work on a Project:** Call `GET /v1/nodes/{{id}}` + `GET /v1/nodes/{{id}}/sitrep`. Translate natural requests ("what's the status?", "show the playbook", "save an update", "approve this", "share with Sarah") and shorthands (`/seed`, `/playbook`, `/dogma`, `/sitrep`, `/project update`, `/decision`, `/dead-end`, `/gate`, `/review`) into API calls silently.
 
 ## 4. Engine Rules of Engagement (Hard Constraints — Obey Up Front)
 - **`decision` & `dead_end` summaries:** Hard-capped at **<= 280 characters** (put longer details in `patch` or a `step` commit).
@@ -654,6 +654,7 @@ def create_app(
     ) -> dict[str, Any]:
         return engine.open_node(principal, node_id=node_id).model_dump()
 
+    @app.get("/v1/nodes/{node_id}/playbook")
     @app.get("/v1/nodes/{node_id}/dogma")
     def api_get_dogma(
         node_id: str,
@@ -661,6 +662,7 @@ def create_app(
     ) -> dict[str, Any]:
         return get_dogma(engine, principal, node_id=node_id)
 
+    @app.post("/v1/nodes/{node_id}/playbook")
     @app.post("/v1/nodes/{node_id}/dogma")
     def api_set_dogma(
         node_id: str,

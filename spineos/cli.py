@@ -229,8 +229,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_dogma = sub.add_parser(
-        "dogma",
-        help="Inspect or amend a project root's Central Dogma (inherited by all child tracks)",
+        "playbook",
+        aliases=["dogma"],
+        help="Inspect or amend a project's Playbook / Central Dogma (inherited by all sub-tracks)",
     )
     dogma_sub = p_dogma.add_subparsers(dest="dogma_action", required=True)
     p_dshow = dogma_sub.add_parser("show", help="Show the Central Dogma governing a node/project")
@@ -372,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.command == "dogma":
+    if args.command in ("playbook", "dogma"):
         if args.dogma_action == "show":
             p = Principal(
                 tenant_id=args.tenant,
