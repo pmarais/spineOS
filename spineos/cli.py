@@ -244,6 +244,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_dset.add_argument("node_id", help="Project root or child node_id")
     p_dset.add_argument("--tenant", default="default", help="Tenant ID")
     p_dset.add_argument("--owner", default="admin", help="Owner actor_id")
+    p_dset.add_argument(
+        "--stage",
+        action="append",
+        dest="pipeline",
+        default=None,
+        help="Ordered directional pipeline stage (repeatable, e.g. --stage Literature --stage Axioms --stage Conclusions)",
+    )
+    p_dset.add_argument(
+        "--rule",
+        action="append",
+        dest="rules_of_engagement",
+        default=None,
+        help="Cycle rule of engagement inherited by all child tracks (repeatable)",
+    )
+    p_dset.add_argument(
+        "--forbidden",
+        action="append",
+        dest="forbidden",
+        default=None,
+        help="Forbidden workflow shortcut / backwards-flow violation (repeatable)",
+    )
     p_dset.add_argument("--thesis", default=None, help="Core project thesis & falsifiable goal")
     p_dset.add_argument(
         "--non-goal",
@@ -372,6 +393,9 @@ def main(argv: list[str] | None = None) -> int:
                 engine,
                 p,
                 node_id=args.node_id,
+                pipeline=args.pipeline,
+                rules_of_engagement=args.rules_of_engagement,
+                forbidden=args.forbidden,
                 thesis=args.thesis,
                 non_goals=args.non_goals,
                 invariants=args.invariants,

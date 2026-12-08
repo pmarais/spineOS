@@ -36,14 +36,19 @@ def build_mcp_server(
             "SpineOS v2 institutional memory & operational state engine. "
             "UX RULE: Speak in brief, plain English; hide tool names, JSON, headers, and technical jargon "
             "unless the user explicitly asks for verbose/technical details. "
+            "HARD ENGINE CONSTRAINTS (obey up front): "
+            "(a) decision & dead_end commit summaries MUST be <=280 chars; "
+            "(b) every non-terminal node MUST retain a non-empty next_action in state; "
+            "(c) active kernel rules are capped at <=10 (put project workflows in dogma:<project> tag rules); "
+            "(d) pass expected_version on commits and reconcile on 409 conflicts; "
+            "(e) role='agent' commits directly only on exploratory=true nodes (use spine_propose on authoritative nodes). "
             "Interactive 3-Level Boot Protocol: "
             "(1) Group Orient (Tier 0): call spine_orient() first, present a clean numbered list of active "
             "projects/tracks plus anything waiting for decision, and ask which one to open. "
-            "(2) Project Central Dogma: use spine_get_dogma(node_id) or owner-only spine_set_dogma(...) for /dogma. "
+            "(2) Project Central Dogma (directional workflow & rules of engagement, e.g. Literature -> Axiomatic Facts -> Conclusions -> Opinions): "
+            "use spine_get_dogma(node_id) or owner-only spine_set_dogma(...) for /dogma. "
             "(3) Per-Track Seed (Tier 1): on /seed <id> or when user picks a number, call spine_open_node(id) + spine_sitrep(id). "
-            "Before acting, call spine_prepare_action(node_id, action_verb) silently. "
-            "Honor both natural English requests and shorthands (/seed, /dogma, /prep, /project new, "
-            "/project update, /decision, /dead-end, /sitrep, /gate, /review, /search)."
+            "Before acting, call spine_prepare_action(node_id, action_verb) silently."
         ),
     )
 
@@ -344,12 +349,15 @@ def build_mcp_server(
     @mcp.tool()
     def spine_set_dogma(
         node_id: str,
+        pipeline: list[str] | None = None,
+        rules_of_engagement: list[str] | None = None,
+        forbidden: list[str] | None = None,
         thesis: str | None = None,
         non_goals: list[str] | None = None,
         invariants: list[str] | None = None,
         summary: str | None = None,
     ) -> dict[str, Any]:
-        """Owner-only: amend a project root's Central Dogma and propagate invariants via dogma:<root> tag rules."""
+        """Owner-only: amend a project root's Central Dogma (directional pipeline & rules of engagement)."""
         p = auth.resolve_active_mcp_principal()
         return _run_tool(
             lambda: {
@@ -358,6 +366,9 @@ def build_mcp_server(
                     engine,
                     p,
                     node_id=node_id,
+                    pipeline=pipeline,
+                    rules_of_engagement=rules_of_engagement,
+                    forbidden=forbidden,
                     thesis=thesis,
                     non_goals=non_goals,
                     invariants=invariants,

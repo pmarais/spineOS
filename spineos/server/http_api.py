@@ -72,8 +72,16 @@ If you do not yet have a Bearer token (`spu_...` or `spn_...`):
 
 ## 3. Interactive 3-Level Project Flow
 1. **Orient:** Call `GET {base}/v1/orient` (MCP: `spine_orient`). Show a short, clean numbered list of projects/tracks and anything waiting for approval, then ask which one they want to open.
-2. **Central Dogma:** Read (`GET /v1/nodes/{{id}}/dogma`) or (`owner`-only) update (`POST /v1/nodes/{{id}}/dogma`) the project's core rules/mission.
+2. **Central Dogma (Workflow & Rules of Engagement):** Read (`GET /v1/nodes/{{id}}/dogma`) or (`owner`-only) update (`POST /v1/nodes/{{id}}/dogma`) the project's directional `pipeline` (e.g. `Literature -> Axiomatic Facts -> Conclusions -> Opinions`), `rules_of_engagement`, and `forbidden` shortcuts—inherited automatically by every child track.
 3. **Open / Work on a Project:** Call `GET /v1/nodes/{{id}}` + `GET /v1/nodes/{{id}}/sitrep`. Translate natural requests ("what's the status?", "save an update", "approve this", "share with Sarah") and shorthands (`/seed`, `/dogma`, `/sitrep`, `/project update`, `/decision`, `/dead-end`, `/gate`, `/review`) into API calls silently.
+
+## 4. Engine Rules of Engagement (Hard Constraints — Obey Up Front)
+- **`decision` & `dead_end` summaries:** Hard-capped at **<= 280 characters** (put longer details in `patch` or a `step` commit).
+- **Mandatory `next_action`:** Every non-terminal (`open`/`blocked`) node **must** keep a non-empty `next_action` string in `state` on every commit.
+- **Kernel rule cap:** Active `kernel` rules are hard-capped at **<= 10** per workspace (put project/domain workflows in `tag` / `dogma:<project>` or `action` rules).
+- **Optimistic concurrency (`expected_version`):** Pass the exact `version` from `open_node` on every commit; on `409 VERSION_CONFLICT` or `409 STALE_CONTRACT`, reconcile against the fresh payload returned in the error instead of blindly retrying.
+- **Agent vs. Owner writes:** `role="agent"` tokens commit directly **only** on `exploratory=true` nodes; on authoritative nodes, submit changes via `/proposals` (`spine_propose`) for `owner`/`operator` promotion.
+- **Single-use gates:** Irreversible external actions & stage-gates follow `stage -> approve (owner) -> execute/pass`.
 """
 
 
@@ -134,6 +142,9 @@ class MintWorkspaceTokenRequest(BaseModel):
 class SetDogmaRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    pipeline: list[str] | None = None
+    rules_of_engagement: list[str] | None = None
+    forbidden: list[str] | None = None
     thesis: str | None = None
     non_goals: list[str] | None = None
     invariants: list[str] | None = None
@@ -660,6 +671,9 @@ def create_app(
             engine,
             principal,
             node_id=node_id,
+            pipeline=body.pipeline,
+            rules_of_engagement=body.rules_of_engagement,
+            forbidden=body.forbidden,
             thesis=body.thesis,
             non_goals=body.non_goals,
             invariants=body.invariants,

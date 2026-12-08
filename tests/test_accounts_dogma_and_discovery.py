@@ -28,6 +28,9 @@ def test_self_describing_boot_card_endpoints(tmp_path):
         text = res.text
         assert "/v1/auth/device" in text
         assert "KEEP IT SIMPLE FOR THE USER" in text
+        assert "<= 280 characters" in text
+        assert "next_action" in text
+        assert "<= 10" in text
         assert "/v1/workspaces" in text
         assert "/v1/orient" in text
         assert "/dogma" in text
@@ -252,30 +255,37 @@ def test_central_dogma_amendment_and_child_inheritance(tmp_path):
         == 201
     )
 
-    # Set Central Dogma on the project (even when called on child node_id, resolves to project root!)
+    # Set Central Dogma (directional pipeline + rules of engagement) on the project
     dogma_res = client.post(
         "/v1/nodes/gate-2/dogma",
         headers=a_hdr,
         json={
-            "thesis": "Mechanistic probabilistic biological compiler with dimensionless EIG.",
-            "non_goals": ["Black-box neural surrogates", "Unverified silent schema edits"],
-            "invariants": [
-                "Always run JAX on 64-bit CPU (jax_enable_x64=True).",
-                "Never modify frozen IR schema without owner gate sign-off.",
+            "pipeline": ["Primary Literature", "Axiomatic Facts", "Conclusions", "Client Opinions"],
+            "rules_of_engagement": [
+                "Compile reports strictly from standalone Markdown elements and CSVs.",
+                "Never allow unverified opinions to flow backwards into evidence.",
             ],
+            "forbidden": ["Cut-and-stitch edits to rendered PDFs/DOCX"],
+            "thesis": "Mechanistic probabilistic biological compiler with dimensionless EIG.",
         },
     )
     assert dogma_res.status_code == 200, dogma_res.text
     dogma = dogma_res.json()
     assert dogma["project_id"] == "chreod"
     assert dogma["dogma_tag"] == "dogma:chreod"
-    assert len(dogma["invariants"]) == 2
+    assert dogma["pipeline"] == [
+        "Primary Literature",
+        "Axiomatic Facts",
+        "Conclusions",
+        "Client Opinions",
+    ]
+    assert len(dogma["invariants"]) == 3
 
-    # Child track automatically inherits Central Dogma via promise_chain AND dogma:chreod tag rules
+    # Child track automatically inherits Central Dogma pipeline & rules_of_engagement
     child = client.get("/v1/nodes/gate-2", headers=a_hdr).json()
-    assert child["promise_chain"][0]["promise"]["central_dogma"]["thesis"].startswith("Mechanistic")
+    assert child["promise_chain"][0]["promise"]["central_dogma"]["pipeline"][0] == "Primary Literature"
     inherited_ids = {r["rule_id"] for r in child["inherited_rules"]}
-    assert {"dogma_chreod_01", "dogma_chreod_02"}.issubset(inherited_ids)
+    assert {"dogma_chreod_01", "dogma_chreod_02", "dogma_chreod_03"}.issubset(inherited_ids)
 
     # Non-owner cannot amend Central Dogma
     client.post(
