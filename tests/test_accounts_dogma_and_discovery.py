@@ -26,12 +26,67 @@ def test_self_describing_boot_card_endpoints(tmp_path):
         assert res.status_code == 200
         assert "text/markdown" in res.headers["content-type"]
         text = res.text
-        assert "/v1/auth/register" in text
+        assert "/v1/auth/device" in text
+        assert "KEEP IT SIMPLE FOR THE USER" in text
         assert "/v1/workspaces" in text
         assert "/v1/orient" in text
         assert "/dogma" in text
         assert "/seed" in text
         assert "/mcp" in text
+
+
+def test_browser_device_login_flow_is_single_use(tmp_path):
+    client, _ = _make_client(tmp_path)
+
+    # 1. LLM starts a device sign-in session
+    start = client.post("/v1/auth/device")
+    assert start.status_code == 201, start.text
+    dev = start.json()
+    assert dev["device_id"].startswith("dev_")
+    assert "/login?code=" in dev["login_url"]
+
+    # Poll before user completes -> pending
+    assert client.get(f"/v1/auth/device/{dev['device_id']}").json()["status"] == "pending"
+
+    # 2. User opens /login?code=... in browser
+    page = client.get(f"/login?code={dev['user_code']}")
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    assert dev["user_code"] in page.text
+
+    # 3. User submits Create account form in browser
+    comp = client.post(
+        "/v1/auth/device/complete",
+        json={
+            "mode": "register",
+            "email": "nontech@example.com",
+            "password": "simple-password-123",
+            "display_name": "Sam",
+            "user_code": dev["user_code"],
+        },
+    )
+    assert comp.status_code == 200, comp.text
+    assert comp.json()["device_approved"] is True
+
+    # 4. LLM polls once -> gets spu_ token + personal workspace
+    polled = client.get(f"/v1/auth/device/{dev['device_id']}").json()
+    assert polled["status"] == "approved"
+    assert polled["email"] == "nontech@example.com"
+    assert polled["token"].startswith("spu_")
+    assert polled["workspaces"][0]["tenant_id"] == "nontech-space"
+
+    # Second poll cannot retrieve token again (strictly single-use)
+    again = client.get(f"/v1/auth/device/{dev['device_id']}").json()
+    assert again["status"] == "consumed"
+    assert "token" not in again
+
+    # Token immediately works for /v1/orient
+    orient = client.get(
+        "/v1/orient",
+        headers={"Authorization": f"Bearer {polled['token']}"},
+    )
+    assert orient.status_code == 200
+    assert orient.json()["actor_id"] == "nontech@example.com"
 
 
 def test_email_auth_personal_workspaces_pre_sharing_and_subtree_rbac(tmp_path):
