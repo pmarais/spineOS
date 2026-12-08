@@ -21,6 +21,24 @@
 
 ---
 
+## Get Started (Connect Any AI Chat in 30 Seconds)
+
+No terminal commands or setup required on your laptop once a SpineOS server is running:
+
+1. **Open a new AI chat** (Gemini, Claude, Cursor, etc.) and paste:
+   > Connect to SpineOS at `https://<your-spineos-url>` and help me get started.
+2. **Click the sign-in link** the chat sends you (`/login?code=...`):
+   - Sign in or **Create an account** with your email and password in your browser (your password is never typed into the chat).
+   - Signing up automatically creates your own private workspace **and** shows any workspaces someone already shared with your email.
+3. **Return to the chat and say `"done"`**, then pick a project from the numbered list it shows you and talk normally:
+   - *"What's the current status?"*
+   - *"Show me this project's workflow rules (Central Dogma)."*
+   - *"Save an update that we approved the draft."*
+   - *"Create a new workspace for my Q2 plan."*
+   - *"Share this workspace with sarah@example.com."*
+
+---
+
 ## Core Architecture
 
 1. **API-Only State Mutation:** Humans and AI agents interact strictly through an authenticated **REST + Remote Streamable HTTP MCP API** (or stdio MCP)—never by editing storage files directly.
