@@ -28,6 +28,7 @@ def test_self_describing_boot_card_endpoints(tmp_path):
         text = res.text
         assert "/v1/auth/device" in text
         assert "KEEP IT SIMPLE FOR THE USER" in text
+        assert "Playbook" in text
         assert "<= 280 characters" in text
         assert "next_action" in text
         assert "<= 10" in text
@@ -310,6 +311,11 @@ def test_central_dogma_amendment_and_child_inheritance(tmp_path):
         ).status_code
         == 403
     )
+
+    # /playbook alias works identically to /dogma
+    pb = client.get("/v1/nodes/gate-2/playbook", headers=a_hdr)
+    assert pb.status_code == 200
+    assert pb.json()["pipeline"] == dogma["pipeline"]
 
     # Doctor remains healthy after Central Dogma amendment
     doc = client.get("/v1/doctor", headers=a_hdr)

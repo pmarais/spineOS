@@ -8,9 +8,9 @@
   </a>
 </p>
 
-**SpineOS v2** is an Apache-2.0 open-source, API-driven institutional memory and operational state engine for multi-human, multi-agent, long-running complex programs (scientific R&D, litigation, regulated finance, engineering) — [spineos.dev](https://spineos.dev).
+**SpineOS v2** is an Apache-2.0 open-source, API-driven institutional memory and operational state engine for multi-human, multi-agent, long-running programs (scientific R&D, litigation, regulated finance, engineering) — [spineos.dev](https://spineos.dev).
 
-> Legacy plain-file v1 is preserved under [`legacy_v1/`](legacy_v1/) and tagged at `v1.0-plainfile` (and Slice-1 at `v1-redesign-slice1`).
+> Legacy plain-file v1 is preserved under [`legacy_v1/`](legacy_v1/) and tagged at `v1.0-plainfile` (Slice-1 at `v1-redesign-slice1`).
 >
 > **Documentation:**
 > - [Architecture & 8-Table ANSI Schema](docs/architecture.md)
@@ -25,55 +25,66 @@
 
 No terminal commands or setup required on your laptop once a SpineOS server is running:
 
-1. **Open a new AI chat** (Gemini, Claude, Cursor, etc.) and paste:
+1. **Open any new AI chat** (Gemini, Claude, Cursor, etc.) and paste:
    > Connect to SpineOS at `https://<your-spineos-url>` and help me get started.
-2. **Click the sign-in link** the chat sends you (`/login?code=...`):
+2. **Click the sign-in link** the chat gives you (`/login?code=...`):
    - Sign in or **Create an account** with your email and password in your browser (your password is never typed into the chat).
-   - Signing up automatically creates your own private workspace **and** shows any workspaces someone already shared with your email.
-3. **Return to the chat and say `"done"`**, then pick a project from the numbered list it shows you and talk normally:
+   - Signing up automatically creates your own private **Workspace** and shows any workspaces or projects already shared with your email.
+3. **Return to the chat and say `"done"`**, pick a **Project** from the numbered list, and talk normally:
    - *"What's the current status?"*
-   - *"Show me this project's workflow rules (Central Dogma)."*
+   - *"Show me this project's Playbook."* *(how work moves through stages and what rules apply)*
    - *"Save an update that we approved the draft."*
    - *"Create a new workspace for my Q2 plan."*
    - *"Share this workspace with sarah@example.com."*
 
 ---
 
-## Core Architecture
+## How SpineOS Organizes Work (3 Simple Layers)
 
-1. **API-Only State Mutation:** Humans and AI agents interact strictly through an authenticated **REST + Remote Streamable HTTP MCP API** (or stdio MCP)—never by editing storage files directly.
-2. **3-Tier Just-in-Time (JIT) Context Funnel:**
-   - **Tier 0 (`spine_orient`, <800 tokens):** Active kernel rules (`<=10` hard cap), non-terminal root/assigned nodes, stale contract count, pending gates/proposals, and available `tag` / `action` rule names.
-   - **Tier 1 (`spine_open_node`, ~1,500–2,200 tokens):** Walks strictly *up* `parent_id` to root (zero sibling log leakage), returning the ancestor promise chain, bound contracts (`is_stale`), current folded state, all pinned memory (`decision`, `dead_end`, `promise_amend`), only the last 5 `step` commits, stage-gates, and inherited domain `tag` rules.
-   - **Tier 2 (`spine_prepare_action`, ~250 tokens):** Action-specific checklists, declarative preconditions, and gate requirements right before acting.
-3. **Mechanical Drift Prevention (Zero LLM Calls Inside Engine):**
-   - **Optimistic Concurrency Control (OCC):** `expected_version` checked atomically; `HTTP 409` returns the fresh `open_node` payload so callers reconcile in one turn.
-   - **Hash-Chained Tamper-Evident Commits:** Every commit hashes `{tenant_id, node_id, node_version, prev_hash, actor_id, author_id, kind, summary, patch_json, created_at}` over canonical sorted-key JSON.
-   - **Versioned Cross-Track Contracts:** Updating a contract flags unacknowledged subscriber subtrees `STALE_CONTRACT` (`HTTP 409`) until explicitly reconciled via `ack_contracts`.
-   - **Unified Action Gates & Epistemic Stage-Gates:** Supports detached Ed25519 owner approvals (`gate_id:payload_hash`), live payload tamper rejection, single-use consumption receipts, upstream stage-gate locks, and `_exploratory: true` watermarking.
-4. **Hot-Swappable Storage Backends (7 Dialect-Free Methods):**
-   - `SQLiteBackend`: File-per-tenant SQLite WAL + FTS5 step search.
-   - `PostgresBackend`: Shared-schema PostgreSQL MVCC + Row-Level Security (`SET LOCAL app.tenant_id`).
-   - `.spine` deterministic JSONL snapshots (`export` / `import`) with SHA-256 verification and read-only Markdown mirrors.
+1. **Workspace** *(group / tenant root)*: Holds your team's core rules (`<=10` non-negotiable invariants), members, and project list. Users can create their own workspaces by email and share full workspaces or individual project subtrees with colleagues.
+2. **Project Playbook** *(internally: Central Dogma, `/v1/nodes/{id}/playbook` or `/dogma`)*: Defines the directional workflow (`Research -> Verified Facts -> Conclusions -> Client Report`), rules of engagement, and forbidden shortcuts on the project root—automatically inherited by every sub-track underneath.
+3. **Projects & Tracks** *(vertical slices via `open_node`)*: Isolated workstreams carrying only their ancestor promises, active contracts, pinned decisions (`<=280` chars), failed paths (`dead_end`), approvals (`gates`), and the last 5 steps—with zero sibling log leakage.
 
 ---
 
-## Quickstart
+## Core Architecture
+
+1. **API-Only & Self-Describing:** Humans and AI agents interact strictly through an authenticated **REST (`/v1/*`) + Remote Streamable HTTP MCP (`/mcp`)** API (or local `--stdio` MCP). Unauthenticated `GET /` and `GET /AGENTS.md` serve a self-describing boot card so zero-context chats onboard automatically, and `/login` + `/v1/auth/device` provide 1-click browser sign-in.
+2. **Email Workspaces & Subtree Sharing:** Built-in email registration/login (`spu_...` session tokens in `_accounts.db`) alongside scoped workspace tokens (`spn_...`). Owners can share full workspaces or specific subtrees (`allowed_roots`) by email—even before the recipient registers—and switch workspaces via `X-Spine-Workspace`.
+3. **3-Tier Just-in-Time (JIT) Context Funnel:**
+   - **Tier 0 (`spine_orient`, `<800` tokens):** Active kernel rules (`<=10`), non-terminal root/assigned nodes, stale contract count, pending gates/proposals, and available `tag` / `action` rule names.
+   - **Tier 1 (`spine_open_node`, `~1,500–2,200` tokens):** Walks strictly *up* `parent_id` to root, returning ancestor promises, bound contracts (`is_stale`), current folded state, pinned memory (`decision`, `dead_end`, `promise_amend`), last 5 `step` commits, stage-gates, and inherited `tag` / Playbook rules.
+   - **Tier 2 (`spine_prepare_action`, `~250` tokens):** Action-specific checklists, declarative preconditions, and gate requirements right before acting.
+4. **Mechanical Drift Prevention (Zero LLM Calls or Embeddings Inside Engine):**
+   - **Optimistic Concurrency Control (OCC):** Atomic `expected_version`; `HTTP 409` returns the fresh `open_node` payload for one-turn reconciliation.
+   - **Hash-Chained Immutable Commits:** SHA-256 chain over canonical sorted-key JSON (`spineos doctor` verifies integrity).
+   - **Versioned Cross-Track Contracts:** Updating a contract flags unacknowledged subscriber subtrees `STALE_CONTRACT` (`HTTP 409`) until reconciled via `ack_contracts`.
+   - **Action & Epistemic Stage-Gates:** Detached Ed25519 owner approvals (`gate_id:payload_hash`), live payload tamper rejection, single-use receipts, and `_exploratory: true` watermarking.
+5. **Hot-Swappable Storage Backends (7 Dialect-Free Methods):**
+   - `SQLiteBackend`: File-per-tenant SQLite WAL + FTS5 step search (stateless HTTP/MCP survives server restarts with zero lost context).
+   - `PostgresBackend`: Shared-schema PostgreSQL MVCC + Row-Level Security (`SET LOCAL app.tenant_id`).
+   - `.spine` deterministic JSONL snapshots (`export` / `import`) + read-only Markdown mirrors.
+
+---
+
+## Self-Host Quickstart
 
 ```bash
 # Install core + dev/postgres extras
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[postgres,dev]"
 
-# Initialize a tenant, mint an initial owner Bearer token, and seed the 10 starter kernel invariants
-.venv/bin/spineos --data-dir .spine_data init --tenant acme --owner alice --with-starter-rules
+# Initialize a group workspace with starter (or fintech-sarb / science-google) rules + master & agent tokens
+.venv/bin/spineos --data-dir .spine_data group init acme \
+  --owner alice@acme.com --rulepack starter --url http://127.0.0.1:8080
 
-# Mint a scoped agent token
-.venv/bin/spineos --data-dir .spine_data token-mint \
-  --tenant acme --actor claude_worker --role agent --roots "*"
+# Run REST API + Remote Streamable HTTP MCP (/mcp) + 1-click browser sign-in (/login)
+.venv/bin/spineos --data-dir .spine_data serve --host 0.0.0.0 --port 8080
 
-# Run REST API + Remote Streamable HTTP MCP server (/mcp)
-.venv/bin/spineos --data-dir .spine_data serve --host 127.0.0.1 --port 8080
+# Set a project's Playbook (directional workflow & rules of engagement)
+.venv/bin/spineos --data-dir .spine_data playbook set acme_root --tenant acme --owner alice@acme.com \
+  --stage "Primary Literature" --stage "Verified Facts" --stage "Conclusions" --stage "Client Report" \
+  --rule "Never cite unverified claims as facts."
 
 # Run cryptographic & relational integrity audit
 .venv/bin/spineos --data-dir .spine_data doctor --tenant acme
@@ -82,15 +93,9 @@ uv pip install --python .venv/bin/python -e ".[postgres,dev]"
 .venv/bin/spineos --data-dir .spine_data export \
   --tenant acme --out acme.spine --mirror-dir ./mirror_md
 
-# Migrate a plain-file v1 spine directory into v2
-.venv/bin/spineos --data-dir .spine_data migrate-v1 \
-  --v1-dir legacy_v1/examples/demo_spine --tenant demo --owner jo
-
-# Onboard an external CSV/JSON export or raw folder/dataroom dump
+# Onboard an external CSV/JSON export or raw folder/dataroom dump with SHA-256 provenance
 .venv/bin/spineos --data-dir .spine_data onboard \
-  --tenant acme --actor alice --from-file ./jira_export.csv --source jira
-.venv/bin/spineos --data-dir .spine_data onboard \
-  --tenant acme --actor alice --from-dir ./raw_dataroom --source dataroom
+  --tenant acme --actor alice@acme.com --from-dir ./raw_dataroom --source dataroom
 ```
 
 ---
@@ -99,26 +104,36 @@ uv pip install --python .venv/bin/python -e ".[postgres,dev]"
 
 ```text
 spineos/
-  models.py          # Pydantic wire schemas, domain types, structured HTTP/MCP errors
-  hashing.py         # Canonical JSON, SHA-256 commit/contract/gate hashing, Ed25519 verify
-  engine.py          # Stateless SpineEngine: JIT funnel, OCC, contracts, gates, sitrep, doctor
+  models.py            # Pydantic wire schemas, domain types, structured HTTP/MCP errors
+  hashing.py           # Canonical JSON, SHA-256 commit/contract/gate hashing, Ed25519 verify
+  engine.py            # Stateless SpineEngine: JIT funnel, OCC, contracts, gates, sitrep, doctor
+  dogma.py             # Project Playbook / Central Dogma (pipeline, rules of engagement, inheritance)
+  lessons.py           # Starter kernel invariants & domain rulepacks (fintech-sarb, science-google)
+  onboard.py           # External CSV/JSON & raw dataroom SHA-256 provenance onboarding
+  portable.py          # Deterministic .spine JSONL export/import + read-only Markdown mirror
+  migrate_v1.py        # Plain-file v1 & Slice-1 -> v2 importer with parity & doctor verification
+  client_cli.py        # Universal HTTP client CLI & ~/.config/spineos/v2/profiles.json manager
+  skill_installer.py   # User-global spineos-v2-* skill installer (Antigravity, Claude, Codex, Cursor)
+  cli.py               # Admin, group init, playbook, server, and operator CLI
   storage/
-    base.py          # Abstract StorageBackend (7 dialect-free methods) & ANSI SQL schema
-    sqlite.py        # SQLite WAL implementation (1 .db file per tenant_id + FTS5)
-    postgres.py      # PostgreSQL MVCC + RLS implementation (SET LOCAL app.tenant_id)
+    base.py            # Abstract StorageBackend (7 dialect-free methods) & 8-table ANSI SQL schema
+    sqlite.py          # SQLite WAL implementation (1 .db file per tenant_id + FTS5)
+    postgres.py        # PostgreSQL MVCC + RLS implementation (SET LOCAL app.tenant_id)
   server/
-    auth.py          # Bearer token SHA-256 resolution & X-Spine-Delegated-Actor validation
-    http_api.py      # FastAPI REST routes + mounted Remote HTTP MCP (/mcp)
-    mcp_server.py    # Remote Streamable HTTP & stdio MCP tool bindings
-  portable.py        # Deterministic .spine JSONL export/import + read-only Markdown mirror
-  migrate_v1.py      # Plain-file v1 -> v2 importer with state parity & doctor verification
-  cli.py             # Operator & admin CLI
-tests/
-  test_engine_occ.py
-  test_jit_and_contracts.py
-  test_gates_and_rbac.py
-  test_portable_and_postgres.py
-legacy_v1/           # Preserved plain-file SpineOS v1 implementation & examples
+    accounts.py        # Email identity (_accounts.db), personal workspaces, sharing, device-code auth
+    auth.py            # Workspace (spn_) & email-user (spu_) Bearer auth + X-Spine-Workspace
+    login_ui.py        # Zero-dependency HTML /login page for 1-click browser sign-in
+    http_api.py        # FastAPI REST routes, self-describing GET / boot card, mounted /mcp
+    mcp_server.py      # Stateless Remote Streamable HTTP & stdio MCP tool bindings
+docs/
+  assets/              # Articulated S-Spine brand SVG mark, light/dark banners, social preview
+  architecture.md      # 8-table ANSI schema & storage protocol
+  deployment-and-api.md
+  onboarding.md
+  regulated-finance-sarb.md
+  lessons-learned.md
+tests/                 # Full unit, HTTP REST, MCP, OCC, RBAC, onboarding, and account/device-login tests
+legacy_v1/             # Preserved plain-file SpineOS v1 implementation & examples
 ```
 
 ## Running Tests
