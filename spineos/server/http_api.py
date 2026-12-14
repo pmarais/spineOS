@@ -632,6 +632,54 @@ def create_app(
     def api_orient(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
         return engine.orient(principal).model_dump()
 
+    @app.get("/v1/nodes")
+    def api_list_nodes(
+        include_terminal: bool = Query(default=False),
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        rows = engine.storage.query(
+            principal.tenant_id,
+            "nodes",
+            order_by=[("created_at", "ASC")],
+        )
+        by_id = {r["node_id"]: r for r in rows}
+        items: list[dict[str, Any]] = []
+        for r in rows:
+            if not include_terminal and r["status"] in ("done", "cancelled"):
+                continue
+            # Enforce allowed_roots subtree isolation
+            if "*" not in principal.allowed_roots:
+                cur = r
+                allowed = False
+                while cur is not None:
+                    if cur["node_id"] in principal.allowed_roots:
+                        allowed = True
+                        break
+                    pid = cur.get("parent_id")
+                    cur = by_id.get(pid) if pid else None
+                if not allowed:
+                    continue
+            state = {}
+            try:
+                import json as _json
+
+                state = _json.loads(r["state_json"])
+            except Exception:
+                state = {}
+            items.append(
+                {
+                    "node_id": r["node_id"],
+                    "parent_id": r["parent_id"],
+                    "title": r["title"],
+                    "owner_id": r["owner_id"],
+                    "status": r["status"],
+                    "exploratory": bool(r["exploratory"]),
+                    "version": int(r["version"]),
+                    "next_action": state.get("next_action"),
+                }
+            )
+        return {"tenant_id": principal.tenant_id, "nodes": items}
+
     @app.post("/v1/nodes", status_code=201)
     def api_create_node(
         body: CreateNodeRequest,

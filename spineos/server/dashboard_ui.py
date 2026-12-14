@@ -175,7 +175,12 @@ def render_dashboard_page() -> str:
     </div>
 
     <div class="panel">
-      <div class="kicker">Active Projects &amp; Tracks</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px">
+        <div class="kicker" style="margin-bottom:0">Projects &amp; Tracks</div>
+        <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--dim);margin:0;cursor:pointer">
+          <input type="checkbox" id="show-done" style="width:auto"> Show done
+        </label>
+      </div>
       <ul class="node-list" id="node-list"></ul>
     </div>
   </aside>
@@ -258,6 +263,7 @@ def render_dashboard_page() -> str:
     $('auth-view').classList.remove('hidden');
   };
   $('refresh-btn').onclick = () => loadWorkspace();
+  $('show-done').onchange = () => loadWorkspace();
 
   $('ws-select').onchange = () => {
     activeWorkspace = $('ws-select').value;
@@ -335,27 +341,39 @@ def render_dashboard_page() -> str:
       $('st-props').textContent = orient.pending_proposals_count;
       $('st-stale').textContent = orient.stale_contract_count;
 
+      let nodes = orient.nodes || [];
+      if ($('show-done').checked || !nodes.length) {
+        const allRes = await api('/v1/nodes?include_terminal=true');
+        if (!nodes.length && allRes.nodes.length) {
+          $('show-done').checked = true;
+        }
+        if ($('show-done').checked) {
+          nodes = allRes.nodes;
+        }
+      }
+
       const list = $('node-list');
       list.innerHTML = '';
-      if (!orient.nodes.length) {
-        list.innerHTML = '<li class="dim">No active projects yet. Ask your chat to create one.</li>';
+      if (!nodes.length) {
+        list.innerHTML = '<li class="dim">No projects yet. Ask your chat to create one.</li>';
         return;
       }
-      orient.nodes.forEach((n) => {
+      nodes.forEach((n) => {
         const li = document.createElement('li');
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'node-item';
         if (n.node_id === activeNodeId) btn.setAttribute('aria-current', 'true');
-        btn.innerHTML = '<div class="ntitle"><span>' + esc(n.title) + '</span><span class="pill pill-g">v' + n.version + '</span></div>'
+        const pillClass = n.status === 'done' ? 'pill-a' : 'pill-g';
+        btn.innerHTML = '<div class="ntitle"><span>' + esc(n.title) + '</span><span class="pill ' + pillClass + '">v' + n.version + '</span></div>'
           + '<div class="nmeta">' + esc(n.node_id) + ' · ' + esc(n.status) + '</div>'
           + (n.next_action ? '<div class="nnext">Next: ' + esc(n.next_action) + '</div>' : '');
         btn.onclick = () => openProject(n.node_id);
         li.appendChild(btn);
         list.appendChild(li);
       });
-      if (!activeNodeId && orient.nodes[0]) {
-        await openProject(orient.nodes[0].node_id);
+      if (!activeNodeId && nodes[0]) {
+        await openProject(nodes[0].node_id);
       } else if (activeNodeId) {
         await openProject(activeNodeId);
       }
