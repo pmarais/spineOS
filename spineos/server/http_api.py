@@ -31,6 +31,7 @@ from spineos.models import (
 from spineos.onboard import onboard_records
 from spineos.server.accounts import AccountStore
 from spineos.server.auth import Authenticator
+from spineos.server.dashboard_ui import render_dashboard_page
 from spineos.server.login_ui import render_login_page
 from spineos.server.mcp_server import AuthenticatedMCPASGIApp, build_mcp_server
 from spineos.storage.base import validate_tenant_id
@@ -49,7 +50,7 @@ def render_agent_boot_card(base_url: str) -> str:
     base = base_url.rstrip("/")
     return f"""# SpineOS v2 — Agent Boot Card
 
-Server: `{base}` (MCP: `{base}/mcp`, OpenAPI: `{base}/openapi.json`).
+Server: `{base}` (MCP: `{base}/mcp`, Web Dashboard: `{base}/app`, OpenAPI: `{base}/openapi.json`).
 
 ## CRITICAL UX RULE — KEEP IT SIMPLE FOR THE USER
 - **Default to brief, plain, friendly English.** Use familiar terms: **Workspace**, **Project**, **Playbook** (how a project works), **Status**, **Decision**, **Approval**. Avoid internal jargon ("Central Dogma", "OCC", "node", "tenant", "SITREP") unless the user asks for technical/verbose details.
@@ -390,6 +391,10 @@ def create_app(
     @app.get("/login", response_class=HTMLResponse)
     def login_page(code: str = Query(default="")) -> HTMLResponse:
         return HTMLResponse(content=render_login_page(user_code=code))
+
+    @app.get("/app", response_class=HTMLResponse)
+    def dashboard_page() -> HTMLResponse:
+        return HTMLResponse(content=render_dashboard_page())
 
     @app.post("/v1/auth/device", status_code=201)
     def api_auth_device_start(request: Request) -> dict[str, Any]:

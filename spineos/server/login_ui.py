@@ -168,9 +168,9 @@ def render_login_page(*, user_code: str = "") -> str:
       document.querySelector('.tabs').classList.add('hidden');
       statusEl.className = 'msg ok';
       if (data.device_approved) {{
-        statusEl.innerHTML = '<strong>Signed in as ' + data.email + '.</strong><br>You can close this tab and tell your chat &ldquo;done&rdquo;.';
+        statusEl.innerHTML = '<strong>Signed in as ' + data.email + '.</strong><br>You can close this tab and tell your chat &ldquo;done&rdquo; — or <a href="/app" style="color:var(--green-deep);font-weight:600">open the Web Dashboard &rarr;</a>';
       }} else {{
-        statusEl.innerHTML = '<strong>Signed in as ' + data.email + '.</strong><br>Your workspaces are ready.';
+        statusEl.innerHTML = '<strong>Signed in as ' + data.email + '.</strong><br><a href="/app" style="color:var(--green-deep);font-weight:600">Open your Web Dashboard &rarr;</a>';
       }}
     }} catch (err) {{
       statusEl.className = 'msg err';

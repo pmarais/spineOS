@@ -29,6 +29,7 @@ def test_self_describing_boot_card_endpoints(tmp_path):
         assert "/v1/auth/device" in text
         assert "KEEP IT SIMPLE FOR THE USER" in text
         assert "Playbook" in text
+        assert "/app" in text
         assert "<= 280 characters" in text
         assert "next_action" in text
         assert "<= 10" in text
@@ -37,6 +38,11 @@ def test_self_describing_boot_card_endpoints(tmp_path):
         assert "/dogma" in text
         assert "/seed" in text
         assert "/mcp" in text
+
+    dash = client.get("/app")
+    assert dash.status_code == 200
+    assert "text/html" in dash.headers["content-type"]
+    assert "Workspace Console" in dash.text
 
 
 def test_browser_device_login_flow_is_single_use(tmp_path):

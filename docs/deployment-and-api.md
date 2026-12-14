@@ -1,18 +1,20 @@
 # SpineOS v2 — Deployment, API & Migration Guide
 
-## 1. Do I Need to Deploy a Server to Use SpineOS v2?
+## 1. Deployment Topologies (Choose Your Shape)
 
-SpineOS v2 is an **API-first engine**, and the exact same binary supports **two deployment topologies**:
+SpineOS v2 is an **API-first engine**, and the exact same binary supports **three clean deployment topologies**—start local and move to shared HTTPS anytime with `spineos export` → `spineos import`:
 
-1. **Shared Team / Multi-Agent Server Mode (Recommended for Teams & Remote Agents):**
-   Deploy `spineos serve` to a Linux VPS, container (Fly.io, Cloud Run, Railway, ECS), or internal host behind TLS (Caddy / Nginx / Cloudflare Tunnel).
-   - **Single-server deployment:** Uses built-in **SQLite WAL** (`--data-dir /var/lib/spineos`)—no external database server required.
-   - **Multi-worker / HA deployment:** Set `SPINE_PG_DSN="postgresql://..."` to hot-swap onto **PostgreSQL MVCC + Row-Level Security**.
-   - Humans, CI pipelines, and remote AI agents connect over HTTPS to `/v1/*` (REST) and `/mcp` (Remote Streamable HTTP MCP) using `Authorization: Bearer spn_...`.
-2. **Local Single-Machine Mode (Zero Cloud Deployment Required for Local Testing/Solo Use):**
-   - Run `.venv/bin/spineos --data-dir .spine_data serve --host 127.0.0.1 --port 8080` locally to test the REST and HTTP MCP endpoints on `localhost`, **or**
-   - Point local MCP clients (Claude Code, Cursor, Antigravity) directly at `spineos serve --stdio` with `SPINE_TOKEN=spn_...`.
-   - Whenever you are ready to move local state to a shared server, run `spineos export --out backup.spine` locally and `spineos import --in backup.spine` on the server.
+1. **Topology 1 — Solo Local (Single Machine, Zero Cloud):**
+   - Run `.venv/bin/spineos --data-dir .spine_data serve --host 127.0.0.1 --port 8420` (SQLite WAL), **or** point local MCP clients directly at `spineos serve --stdio`.
+   - Zero external databases, zero cloud accounts, full `/app` human dashboard at `http://127.0.0.1:8420/app`.
+2. **Topology 2 — Home / Office Thin Client (Multi-Device Without SSH):**
+   - Run one daemon on an always-on Mac mini or home server bound to `0.0.0.0` (LAN) or your Tailscale IP (`tailscale serve` for automatic HTTPS).
+   - Laptops, tablets, and fresh chats connect directly to `http://<host>.local:8420` (or `https://<host>.ts.net`) via `/mcp`, `/login`, and `/app`—zero local repo or Python required on client machines.
+3. **Topology 3 — Always-On Multi-Team Server (Global HTTPS, Recommended for Teams):**
+   - Deploy `spineos serve` on a Linux VPS, Fly.io, Cloud Run, Railway, or ECS behind TLS (Nginx / Caddy / Cloudflare Tunnel).
+   - **Single-node teams:** Built-in **SQLite WAL** (`--data-dir /var/lib/spineos`) isolates one `.db` file per tenant and handles concurrent agents safely.
+   - **Multi-worker / HA teams:** Set `SPINE_PG_DSN="postgresql://..."` to hot-swap onto **PostgreSQL MVCC + Row-Level Security**.
+   - Every AI client (Claude Code, Antigravity, Cursor, Codex, ChatGPT Actions) and human (`/app` dashboard) connects to one HTTPS URL using email login (`spu_...`) or scoped workspace tokens (`spn_...`).
 
 ---
 
