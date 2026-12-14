@@ -8,16 +8,20 @@
   </a>
 </p>
 
-**SpineOS v2** is an Apache-2.0 open-source, API-driven institutional memory and operational state engine for multi-human, multi-agent, long-running programs (scientific R&D, litigation, regulated finance, engineering) — [spineos.dev](https://spineos.dev).
+**Save a decision in Claude, pick it up in Gemini or Cursor, and enforce the same rules across every parallel track.** Every time AI models improve, your organization's commitments, playbooks, and failed paths stay intact and auditable — [spineos.dev](https://spineos.dev).
 
-> Legacy plain-file v1 is preserved under [`legacy_v1/`](legacy_v1/) and tagged at `v1.0-plainfile` (Slice-1 at `v1-redesign-slice1`).
+**SpineOS v2** is an Apache-2.0 open-source institutional memory and operational state engine: **Current Position + Immutable Decision/Dead-End Ledger + Project Playbook**, served over REST (`/v1/*`), Remote HTTP MCP (`/mcp`), and a built-in Web Dashboard (`/app`) with zero embeddings and zero drift.
+
+> **Let an AI agent install SpineOS for you:** point your agent to [`INSTALL_FOR_AGENTS.md`](INSTALL_FOR_AGENTS.md).
 >
 > **Documentation:**
+> - [Install for Agents (1-Prompt Setup)](INSTALL_FOR_AGENTS.md)
 > - [Architecture & 8-Table ANSI Schema](docs/architecture.md)
-> - [Deployment, REST/MCP API & v1 Migration Guide](docs/deployment-and-api.md)
+> - [Deployment Topologies, REST/MCP API & v1 Migration](docs/deployment-and-api.md)
 > - [Onboarding from External Systems & Raw File Dumps](docs/onboarding.md)
 > - [Regulated Finance (SARB / PA / FSCA Agentic AI Reference Mapping)](docs/regulated-finance-sarb.md)
 > - [Production Lessons & Starter Kernel Invariants](docs/lessons-learned.md)
+> - Legacy plain-file v1 preserved under [`legacy_v1/`](legacy_v1/) (`v1.0-plainfile`).
 
 ---
 
@@ -36,6 +40,13 @@ No terminal commands or setup required on your laptop once a SpineOS server is r
    - *"Save an update that we approved the draft."*
    - *"Create a new workspace for my Q2 plan."*
    - *"Share this workspace with sarah@example.com."*
+4. **Or open the built-in Web Dashboard** at `https://<your-spineos-url>/app` to browse workspaces, read Playbooks and status briefs, and approve pending gates or proposals in 1 click.
+
+**Using Claude Code?** Connect in one command:
+```bash
+claude mcp add --transport http --scope user spineos https://<your-spineos-url>/mcp \
+  --header "Authorization: Bearer <your-token>"
+```
 
 ---
 
@@ -123,6 +134,7 @@ spineos/
     accounts.py        # Email identity (_accounts.db), personal workspaces, sharing, device-code auth
     auth.py            # Workspace (spn_) & email-user (spu_) Bearer auth + X-Spine-Workspace
     login_ui.py        # Zero-dependency HTML /login page for 1-click browser sign-in
+    dashboard_ui.py    # Zero-dependency HTML /app Web Dashboard for browsing & approvals
     http_api.py        # FastAPI REST routes, self-describing GET / boot card, mounted /mcp
     mcp_server.py      # Stateless Remote Streamable HTTP & stdio MCP tool bindings
 docs/
