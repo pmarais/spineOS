@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 def render_dashboard_page() -> str:
-    return """<!doctype html>
+    return r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -388,8 +388,8 @@ def render_dashboard_page() -> str:
             '<div class="item-row"><div><div class="meta">' + esc(g.gate_id) + ' · ' + esc(g.gate_kind) + '</div>'
             + '<div class="summary">' + esc(g.action_verb || g.unlocks_node_id || 'Pending approval') + '</div></div>'
             + '<div class="row-actions">'
-            + '<button class="btn btn-g btn-sm" onclick="decideGate(\'' + esc(g.gate_id) + '\',\'approve\')">Approve</button>'
-            + '<button class="btn btn-r btn-sm" onclick="decideGate(\'' + esc(g.gate_id) + '\',\'reject\')">Reject</button>'
+            + '<button class="btn btn-g btn-sm" type="button" data-gate="' + esc(g.gate_id) + '" data-op="approve">Approve</button>'
+            + '<button class="btn btn-r btn-sm" type="button" data-gate="' + esc(g.gate_id) + '" data-op="reject">Reject</button>'
             + '</div></div>'
           ).join('')
         : '<p class="dim">No gates waiting for approval.</p>';
@@ -400,8 +400,8 @@ def render_dashboard_page() -> str:
             '<div class="item-row"><div><div class="meta">' + esc(p.proposal_id) + ' · by ' + esc(p.proposer_id) + ' (' + esc(p.kind) + ')</div>'
             + '<div class="summary">' + esc(p.summary) + '</div></div>'
             + '<div class="row-actions">'
-            + '<button class="btn btn-g btn-sm" onclick="decideProp(\'' + esc(p.proposal_id) + '\',\'promote\')">Promote</button>'
-            + '<button class="btn btn-r btn-sm" onclick="decideProp(\'' + esc(p.proposal_id) + '\',\'reject\')">Reject</button>'
+            + '<button class="btn btn-g btn-sm" type="button" data-prop="' + esc(p.proposal_id) + '" data-action="promote">Promote</button>'
+            + '<button class="btn btn-r btn-sm" type="button" data-prop="' + esc(p.proposal_id) + '" data-action="reject">Reject</button>'
             + '</div></div>'
           ).join('')
         : '<p class="dim">No pending agent proposals.</p>';
@@ -443,6 +443,13 @@ def render_dashboard_page() -> str:
       await loadWorkspace();
     } catch (err) { toast(err.message); }
   };
+
+  $('detail-pane').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-gate], button[data-prop]');
+    if (!btn) return;
+    if (btn.dataset.gate) window.decideGate(btn.dataset.gate, btn.dataset.op);
+    if (btn.dataset.prop) window.decideProp(btn.dataset.prop, btn.dataset.action);
+  });
 
   if (token) bootDashboard().catch(() => { sessionStorage.removeItem('spineos_token'); token = ''; });
 </script>
