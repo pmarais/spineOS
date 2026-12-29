@@ -153,6 +153,17 @@ def import_snapshot(
             raise ValidationError(f"Unknown table {tbl!r} in snapshot")
         row = dict(item["row"])
         row["tenant_id"] = tenant_id
+        spec = SCHEMA_TABLES[tbl]
+        for col in spec.columns:
+            if col not in row:
+                if col in ("reason",):
+                    row[col] = ""
+                elif col in ("revoked", "require_signed_approvals", "require_change_reason"):
+                    row[col] = 0
+                elif col == "expires_at":
+                    row[col] = None
+                else:
+                    row[col] = None
         # Re-compute commit hash if importing into a renamed target_tenant_id is unsupported;
         # enforce exact tenant_id match when commits exist to preserve event_hash integrity!
         if tbl == "commits" and target_tenant_id and target_tenant_id != header["tenant_id"]:
@@ -166,6 +177,7 @@ def import_snapshot(
             storage.put(tenant_id, tbl, row)
 
     engine = SpineEngine(storage)
+    engine.migrate_legacy_ledger(tenant_id)
     report = engine.doctor(tenant_id)
     if not report.healthy:
         raise ValidationError(

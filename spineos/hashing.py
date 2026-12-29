@@ -69,8 +69,13 @@ def compute_commit_hash(
     summary: str,
     patch_json: str,
     created_at: str,
+    reason: str = "",
 ) -> str:
-    """Compute tamper-evident SHA-256 commit hash over all canonical commit fields."""
+    """Compute tamper-evident SHA-256 commit hash over all canonical commit fields.
+
+    ``reason`` is included only when non-empty so historical commits hashed before
+    the reason-for-change field was added continue to verify.
+    """
     canonical_patch = ensure_canonical_json_str(patch_json)
     payload = {
         "actor_id": actor_id,
@@ -84,6 +89,8 @@ def compute_commit_hash(
         "summary": summary,
         "tenant_id": tenant_id,
     }
+    if reason:
+        payload["reason"] = reason
     return sha256_hex(canonical_json(payload))
 
 

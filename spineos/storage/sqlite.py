@@ -19,6 +19,7 @@ from spineos.storage.base import (
     compile_select,
     validate_tenant_id,
 )
+from spineos.storage.migrate import apply_sqlite_migrations, restrict_path, restrict_sqlite_files
 
 _FTS_DDL = """
 CREATE VIRTUAL TABLE IF NOT EXISTS commits_step_fts USING fts5(
@@ -45,6 +46,7 @@ class SQLiteBackend(StorageBackend):
     def __init__(self, data_dir: str | Path):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        restrict_path(self.data_dir, directory=True)
         self._locks_guard = threading.Lock()
         self._tenant_locks: dict[str, threading.RLock] = {}
         self._initialized: set[str] = set()
@@ -76,6 +78,7 @@ class SQLiteBackend(StorageBackend):
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=10000")
+        restrict_sqlite_files(db_path)
         return conn
 
     def init_tenant(self, tenant_id: str) -> None:
@@ -90,7 +93,9 @@ class SQLiteBackend(StorageBackend):
                 for stmt in ANSI_SCHEMA_STATEMENTS:
                     conn.execute(stmt)
                 conn.execute(_FTS_DDL)
+                apply_sqlite_migrations(conn)
                 conn.execute("COMMIT")
+                restrict_sqlite_files(db_path)
                 self._initialized.add(tenant_id)
             except Exception:
                 conn.execute("ROLLBACK")

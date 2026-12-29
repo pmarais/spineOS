@@ -22,6 +22,7 @@ from spineos.models import (
     ValidationError,
 )
 from spineos.storage.base import validate_tenant_id
+from spineos.storage.migrate import restrict_path, restrict_sqlite_files
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _VALID_ROLES: frozenset[str] = frozenset({"owner", "operator", "agent", "auditor"})
@@ -42,6 +43,7 @@ _ACCOUNTS_DDL = (
         email TEXT NOT NULL,
         label TEXT NOT NULL,
         created_at TEXT NOT NULL,
+        expires_at TEXT,
         revoked INTEGER NOT NULL DEFAULT 0,
         FOREIGN KEY (email) REFERENCES users(email) ON DELETE CASCADE
     )
@@ -68,11 +70,26 @@ _ACCOUNTS_DDL = (
         status TEXT NOT NULL,
         email TEXT,
         pending_token TEXT,
+        pending_token_sha256 TEXT,
         expires_at TEXT NOT NULL,
         created_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS registration_invites (
+        invite_sha256 TEXT PRIMARY KEY,
+        email TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT
+    )
+    """,
 )
+
+
+SESSION_TTL_SECONDS = 12 * 60 * 60
+INVITE_TTL_SECONDS = 7 * 24 * 60 * 60
 
 _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -110,6 +127,7 @@ class AccountStore:
     def __init__(self, data_dir: str | Path):
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        restrict_path(self.data_dir, directory=True)
         self.db_path = self.data_dir / "_accounts.db"
         self._lock = threading.RLock()
         self._init_schema()
@@ -126,6 +144,7 @@ class AccountStore:
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=10000")
+        restrict_sqlite_files(self.db_path)
         return conn
 
     def _init_schema(self) -> None:
@@ -135,7 +154,14 @@ class AccountStore:
                 conn.execute("BEGIN IMMEDIATE")
                 for stmt in _ACCOUNTS_DDL:
                     conn.execute(stmt)
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()}
+                if "expires_at" not in cols:
+                    conn.execute("ALTER TABLE user_sessions ADD COLUMN expires_at TEXT")
+                dcols = {r["name"] for r in conn.execute("PRAGMA table_info(device_auth_sessions)").fetchall()}
+                if "pending_token_sha256" not in dcols:
+                    conn.execute("ALTER TABLE device_auth_sessions ADD COLUMN pending_token_sha256 TEXT")
                 conn.execute("COMMIT")
+                restrict_sqlite_files(self.db_path)
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
@@ -159,6 +185,7 @@ class AccountStore:
         now = _utc_now()
         raw_token = f"spu_{secrets.token_urlsafe(28)}"
         tok_hash = hash_token(raw_token)
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)).isoformat()
 
         with self._lock:
             conn = self._open_conn()
@@ -179,9 +206,9 @@ class AccountStore:
                     (norm_email, name, pw_hash, salt, now),
                 )
                 conn.execute(
-                    "INSERT INTO user_sessions(token_sha256, email, label, created_at, revoked) "
-                    "VALUES (?, ?, ?, ?, 0)",
-                    (tok_hash, norm_email, label.strip() or "default", now),
+                    "INSERT INTO user_sessions(token_sha256, email, label, created_at, expires_at, revoked) "
+                    "VALUES (?, ?, ?, ?, ?, 0)",
+                    (tok_hash, norm_email, label.strip() or "default", now, expires_at),
                 )
                 conn.execute("COMMIT")
             except Exception:
@@ -194,6 +221,7 @@ class AccountStore:
             "email": norm_email,
             "display_name": name,
             "token": raw_token,
+            "expires_at": expires_at,
             "workspaces": self.list_user_workspaces(norm_email),
         }
 
@@ -208,6 +236,7 @@ class AccountStore:
         now = _utc_now()
         raw_token = f"spu_{secrets.token_urlsafe(28)}"
         tok_hash = hash_token(raw_token)
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)).isoformat()
 
         with self._lock:
             conn = self._open_conn()
@@ -224,9 +253,9 @@ class AccountStore:
 
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
-                    "INSERT INTO user_sessions(token_sha256, email, label, created_at, revoked) "
-                    "VALUES (?, ?, ?, ?, 0)",
-                    (tok_hash, norm_email, label.strip() or "login", now),
+                    "INSERT INTO user_sessions(token_sha256, email, label, created_at, expires_at, revoked) "
+                    "VALUES (?, ?, ?, ?, ?, 0)",
+                    (tok_hash, norm_email, label.strip() or "login", now, expires_at),
                 )
                 conn.execute("COMMIT")
             except Exception:
@@ -242,6 +271,7 @@ class AccountStore:
             "email": norm_email,
             "display_name": row["display_name"],
             "token": raw_token,
+            "expires_at": expires_at,
             "workspaces": self.list_user_workspaces(norm_email),
         }
 
@@ -253,13 +283,150 @@ class AccountStore:
             conn = self._open_conn()
             try:
                 row = conn.execute(
-                    "SELECT u.email, u.display_name, u.created_at "
+                    "SELECT u.email, u.display_name, u.created_at, s.expires_at, s.token_sha256 "
                     "FROM user_sessions s "
                     "JOIN users u ON u.email = s.email "
                     "WHERE s.token_sha256 = ? AND s.revoked = 0 LIMIT 1",
                     (tok_hash,),
                 ).fetchone()
-                return dict(row) if row is not None else None
+                if row is None:
+                    return None
+                expires_at = row["expires_at"]
+                if expires_at:
+                    try:
+                        exp = datetime.fromisoformat(expires_at)
+                        if exp.tzinfo is None:
+                            exp = exp.replace(tzinfo=timezone.utc)
+                        if exp < datetime.now(timezone.utc):
+                            return None
+                    except ValueError:
+                        return None
+                return {
+                    "email": row["email"],
+                    "display_name": row["display_name"],
+                    "created_at": row["created_at"],
+                    "expires_at": expires_at,
+                    "token_sha256": row["token_sha256"],
+                }
+            finally:
+                conn.close()
+
+    def revoke_user_token(self, raw_token: str) -> bool:
+        tok_hash = hash_token(raw_token.strip())
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                cur = conn.execute(
+                    "UPDATE user_sessions SET revoked = 1 WHERE token_sha256 = ?",
+                    (tok_hash,),
+                )
+                conn.execute("COMMIT")
+                return cur.rowcount > 0
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+
+    def rotate_user_token(self, raw_token: str, *, label: str = "rotated") -> dict[str, Any]:
+        user = self.resolve_user_token(raw_token)
+        if user is None:
+            raise AuthenticationError("Invalid or revoked user session token")
+        self.revoke_user_token(raw_token)
+        # Issue a fresh session without checking the password again.
+        now = _utc_now()
+        new_raw = f"spu_{secrets.token_urlsafe(28)}"
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)).isoformat()
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "INSERT INTO user_sessions(token_sha256, email, label, created_at, expires_at, revoked) "
+                    "VALUES (?, ?, ?, ?, ?, 0)",
+                    (hash_token(new_raw), user["email"], label, now, expires_at),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+        return {
+            "email": user["email"],
+            "token": new_raw,
+            "expires_at": expires_at,
+            "workspaces": self.list_user_workspaces(user["email"]),
+        }
+
+    def user_count(self) -> int:
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                row = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()
+                return int(row["n"])
+            finally:
+                conn.close()
+
+    def create_invite(self, *, created_by: str, email: str | None = None) -> dict[str, Any]:
+        raw = f"spi_{secrets.token_urlsafe(18)}"
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=INVITE_TTL_SECONDS)
+        bound = normalize_email(email) if email else None
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "INSERT INTO registration_invites"
+                    "(invite_sha256, email, created_by, created_at, expires_at, consumed_at) "
+                    "VALUES (?, ?, ?, ?, ?, NULL)",
+                    (hash_token(raw), bound, created_by, now.isoformat(), expires.isoformat()),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            finally:
+                conn.close()
+        return {"invite_code": raw, "email": bound, "expires_at": expires.isoformat()}
+
+    def consume_invite(self, invite_code: str, email: str) -> None:
+        if not invite_code:
+            raise PermissionDeniedError("Registration requires a valid invite code")
+        digest = hash_token(invite_code.strip())
+        norm = normalize_email(email)
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            conn = self._open_conn()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                row = conn.execute(
+                    "SELECT invite_sha256, email, expires_at, consumed_at FROM registration_invites "
+                    "WHERE invite_sha256 = ?",
+                    (digest,),
+                ).fetchone()
+                if row is None or row["consumed_at"]:
+                    raise PermissionDeniedError("Invalid or already used invite code")
+                exp = datetime.fromisoformat(row["expires_at"])
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                if exp < now:
+                    raise PermissionDeniedError("Invite code has expired")
+                if row["email"] and row["email"] != norm:
+                    raise PermissionDeniedError("Invite code is bound to a different email")
+                conn.execute(
+                    "UPDATE registration_invites SET consumed_at = ? WHERE invite_sha256 = ?",
+                    (now.isoformat(), digest),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                raise
             finally:
                 conn.close()
 
@@ -498,9 +665,9 @@ class AccountStore:
                 if row["status"] != "PENDING":
                     raise ValidationError("This sign-in link has already been used.")
                 conn.execute(
-                    "UPDATE device_auth_sessions SET status='APPROVED', email=?, pending_token=? "
-                    "WHERE device_id = ?",
-                    (email, raw_token, row["device_id"]),
+                    "UPDATE device_auth_sessions SET status='APPROVED', email=?, pending_token=NULL, "
+                    "pending_token_sha256=? WHERE device_id = ?",
+                    (email, hash_token(raw_token), row["device_id"]),
                 )
                 conn.execute("COMMIT")
             except Exception:
@@ -520,7 +687,7 @@ class AccountStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
                 row = conn.execute(
-                    "SELECT device_id, user_code, status, email, pending_token, expires_at "
+                    "SELECT device_id, user_code, status, email, pending_token, pending_token_sha256, expires_at "
                     "FROM device_auth_sessions WHERE device_id = ?",
                     (device_id,),
                 ).fetchone()
@@ -536,19 +703,40 @@ class AccountStore:
                         return {"status": "expired"}
                     conn.execute("COMMIT")
                     return {"status": "pending"}
-                if row["status"] == "APPROVED" and row["pending_token"]:
-                    token = row["pending_token"]
+                if row["status"] == "APPROVED" and (row["pending_token_sha256"] or row["pending_token"]):
                     email = row["email"]
+                    # Never persist or return a previously stored plaintext token.
+                    # Mint a fresh session for the polling client and revoke the browser handoff token.
+                    if row["pending_token"]:
+                        conn.execute(
+                            "UPDATE user_sessions SET revoked = 1 WHERE token_sha256 = ?",
+                            (hash_token(row["pending_token"]),),
+                        )
+                    elif row["pending_token_sha256"]:
+                        conn.execute(
+                            "UPDATE user_sessions SET revoked = 1 WHERE token_sha256 = ?",
+                            (row["pending_token_sha256"],),
+                        )
+                    new_raw = f"spu_{secrets.token_urlsafe(28)}"
+                    expires_at = (
+                        datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS)
+                    ).isoformat()
                     conn.execute(
-                        "UPDATE device_auth_sessions SET status='CONSUMED', pending_token=NULL "
-                        "WHERE device_id = ?",
+                        "INSERT INTO user_sessions(token_sha256, email, label, created_at, expires_at, revoked) "
+                        "VALUES (?, ?, 'device-poll', ?, ?, 0)",
+                        (hash_token(new_raw), email, _utc_now(), expires_at),
+                    )
+                    conn.execute(
+                        "UPDATE device_auth_sessions SET status='CONSUMED', pending_token=NULL, "
+                        "pending_token_sha256=NULL WHERE device_id = ?",
                         (device_id,),
                     )
                     conn.execute("COMMIT")
                     return {
                         "status": "approved",
                         "email": email,
-                        "token": token,
+                        "token": new_raw,
+                        "expires_at": expires_at,
                         "workspaces": self.list_user_workspaces(email),
                     }
                 conn.execute("COMMIT")

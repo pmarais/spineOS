@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 Role = Literal["owner", "operator", "agent", "auditor"]
 NodeStatus = Literal["open", "blocked", "done", "cancelled"]
 CommitKind = Literal[
+    "genesis",
     "step",
     "decision",
     "dead_end",
@@ -16,6 +17,7 @@ CommitKind = Literal[
     "reconcile_contract",
     "gate_receipt",
 ]
+RunOutcome = Literal["positive", "negative", "failed", "invalid", "inconclusive"]
 GateKind = Literal["action", "stage"]
 GateStatus = Literal["STAGED", "APPROVED", "EXECUTED", "PASSED", "REJECTED"]
 RuleTier = Literal["kernel", "tag", "action"]
@@ -147,6 +149,7 @@ class CommitEntry(BaseModel):
     prev_hash: str
     event_hash: str
     created_at: str
+    reason: str = ""
 
 
 class GateView(BaseModel):

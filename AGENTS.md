@@ -5,7 +5,7 @@ SpineOS v2 is an **API-driven institutional memory and operational state engine*
 ## Mandatory 3-Tier JIT Funnel
 
 1. **Tier 0 Boot (`spine_orient`):** Call first in every session. Inspect active `kernel` rules (`<=10`), non-terminal root/assigned nodes, stale contract counts, pending gates/proposals, and available `tag` and `action` rule names.
-2. **Tier 1 Vertical Slice (`spine_open_node(node_id)`):** Load ONLY the target node's vertical slice (`promise_chain`, `bound_contracts`, materialized `state`, pinned `decision`/`dead_end`/`promise_amend` commits, last 5 `step` commits, `stage_gates`, and inherited `tag` rules). Do not load sibling tracks unless assigned.
+2. **Tier 1 Vertical Slice (`spine_open_node(node_id)`):** Load ONLY the target node's vertical slice (`promise_chain`, `bound_contracts`, materialized `state`, pinned `decision`/`dead_end`/`promise_amend` commits, last 5 `step` commits, `stage_gates`, and inherited `tag` rules). Do not load sibling tracks unless assigned. For the complete chain and run list, call `spine_history(node_id)` or `spine_get_run(run_id)`.
 3. **Tier 2 Micro-JIT (`spine_prepare_action(node_id, action_verb)`):** Call immediately before executing a domain action verb to retrieve action-specific checklists, declarative preconditions, and gate requirements.
 
 ## State Mutation & Governance Invariants

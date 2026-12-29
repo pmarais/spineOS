@@ -37,6 +37,8 @@ SCHEMA_TABLES: dict[str, TableSpec] = {
             "allowed_roots_json",
             "ed25519_pubkey",
             "created_at",
+            "expires_at",
+            "revoked",
         ),
         pk=("tenant_id", "actor_id"),
     ),
@@ -75,6 +77,7 @@ SCHEMA_TABLES: dict[str, TableSpec] = {
             "prev_hash",
             "event_hash",
             "created_at",
+            "reason",
         ),
         pk=("commit_id",),
         immutable=True,
@@ -160,7 +163,102 @@ SCHEMA_TABLES: dict[str, TableSpec] = {
         ),
         pk=("tenant_id", "proposal_id"),
     ),
+    "contract_versions": TableSpec(
+        name="contract_versions",
+        columns=(
+            "tenant_id",
+            "contract_id",
+            "version",
+            "title",
+            "spec_json",
+            "spec_hash",
+            "updated_by",
+            "updated_at",
+            "reason",
+        ),
+        pk=("tenant_id", "contract_id", "version"),
+        immutable=True,
+    ),
+    "run_records": TableSpec(
+        name="run_records",
+        columns=(
+            "tenant_id",
+            "run_id",
+            "node_id",
+            "record_json",
+            "record_sha256",
+            "outcome",
+            "supersedes_run_id",
+            "actor_id",
+            "created_at",
+        ),
+        pk=("tenant_id", "run_id"),
+        immutable=True,
+    ),
+    "raw_blobs": TableSpec(
+        name="raw_blobs",
+        columns=(
+            "tenant_id",
+            "sha256",
+            "byte_size",
+            "mime",
+            "created_by",
+            "created_at",
+        ),
+        pk=("tenant_id", "sha256"),
+        immutable=True,
+    ),
+    "access_log": TableSpec(
+        name="access_log",
+        columns=(
+            "event_id",
+            "tenant_id",
+            "actor_id",
+            "action",
+            "resource",
+            "detail_json",
+            "created_at",
+        ),
+        pk=("event_id",),
+        immutable=True,
+    ),
+    "checkpoints": TableSpec(
+        name="checkpoints",
+        columns=(
+            "tenant_id",
+            "checkpoint_id",
+            "root_hash",
+            "payload_json",
+            "signature",
+            "pubkey",
+            "created_at",
+        ),
+        pk=("tenant_id", "checkpoint_id"),
+        immutable=True,
+    ),
+    "workspace_policy": TableSpec(
+        name="workspace_policy",
+        columns=(
+            "tenant_id",
+            "require_signed_approvals",
+            "require_change_reason",
+            "updated_by",
+            "updated_at",
+        ),
+        pk=("tenant_id",),
+    ),
 }
+
+APPEND_ONLY_TABLES: frozenset[str] = frozenset(
+    {
+        "commits",
+        "contract_versions",
+        "run_records",
+        "raw_blobs",
+        "access_log",
+        "checkpoints",
+    }
+)
 
 ANSI_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
@@ -172,6 +270,8 @@ ANSI_SCHEMA_STATEMENTS: tuple[str, ...] = (
         allowed_roots_json TEXT NOT NULL,
         ed25519_pubkey TEXT,
         created_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (tenant_id, actor_id)
     )
     """,
@@ -208,6 +308,7 @@ ANSI_SCHEMA_STATEMENTS: tuple[str, ...] = (
         prev_hash TEXT NOT NULL,
         event_hash TEXT NOT NULL,
         created_at TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
         UNIQUE (tenant_id, node_id, node_version),
         FOREIGN KEY (tenant_id, node_id) REFERENCES nodes(tenant_id, node_id)
     )
@@ -299,6 +400,81 @@ ANSI_SCHEMA_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_gates_unlocks ON gates(tenant_id, unlocks_node_id, gate_kind, status)",
     "CREATE INDEX IF NOT EXISTS idx_rules_tier_target ON rules(tenant_id, tier, match_target, active)",
     "CREATE INDEX IF NOT EXISTS idx_proposals_node_status ON proposals(tenant_id, node_id, status)",
+    """
+    CREATE TABLE IF NOT EXISTS contract_versions (
+        tenant_id TEXT NOT NULL,
+        contract_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        spec_json TEXT NOT NULL,
+        spec_hash TEXT NOT NULL,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        reason TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (tenant_id, contract_id, version)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS run_records (
+        tenant_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        node_id TEXT NOT NULL,
+        record_json TEXT NOT NULL,
+        record_sha256 TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        supersedes_run_id TEXT,
+        actor_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, run_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS raw_blobs (
+        tenant_id TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        byte_size INTEGER NOT NULL,
+        mime TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, sha256)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS access_log (
+        event_id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        resource TEXT NOT NULL,
+        detail_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS checkpoints (
+        tenant_id TEXT NOT NULL,
+        checkpoint_id TEXT NOT NULL,
+        root_hash TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        signature TEXT NOT NULL,
+        pubkey TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, checkpoint_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS workspace_policy (
+        tenant_id TEXT NOT NULL,
+        require_signed_approvals INTEGER NOT NULL DEFAULT 0,
+        require_change_reason INTEGER NOT NULL DEFAULT 0,
+        updated_by TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (tenant_id)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_contract_versions ON contract_versions(tenant_id, contract_id, version)",
+    "CREATE INDEX IF NOT EXISTS idx_run_records_node ON run_records(tenant_id, node_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_access_log_created ON access_log(tenant_id, created_at)",
 )
 
 _COMPARISON_OPS: dict[str, str] = {

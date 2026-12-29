@@ -21,6 +21,8 @@
 > - [Onboarding from External Systems & Raw File Dumps](docs/onboarding.md)
 > - [Regulated Finance (SARB / PA / FSCA Agentic AI Reference Mapping)](docs/regulated-finance-sarb.md)
 > - [Production Lessons & Starter Kernel Invariants](docs/lessons-learned.md)
+> - [Security model](docs/security-model.md)
+> - [Science run logs, raw files, and client sharing](docs/science-run-log.md)
 > - Legacy plain-file v1 preserved under [`legacy_v1/`](legacy_v1/) (`v1.0-plainfile`).
 
 ---
@@ -33,7 +35,8 @@ No terminal commands or setup required on your laptop once a SpineOS server is r
    > Connect to SpineOS at `https://<your-spineos-url>` and help me get started.
 2. **Click the sign-in link** the chat gives you (`/login?code=...`):
    - Sign in or **Create an account** with your email and password in your browser (your password is never typed into the chat).
-   - Signing up automatically creates your own private **Workspace** and shows any workspaces or projects already shared with your email.
+   - The first account on a new server can register directly. Later accounts need an invite code from a workspace owner (`SPINE_REGISTRATION=invite`, the default).
+   - Signing up creates your own private **Workspace** and shows any workspaces or projects already shared with your email.
 3. **Return to the chat and say `"done"`**, pick a **Project** from the numbered list, and talk normally:
    - *"What's the current status?"*
    - *"Show me this project's Playbook."* *(how work moves through stages and what rules apply)*

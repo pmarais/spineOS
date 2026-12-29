@@ -11,12 +11,14 @@ from typing import Any, Iterator
 
 from spineos.storage.base import (
     ANSI_SCHEMA_STATEMENTS,
+    APPEND_ONLY_TABLES,
     SCHEMA_TABLES,
     StorageBackend,
     compile_put,
     compile_select,
     validate_tenant_id,
 )
+from spineos.storage.migrate import apply_postgres_migrations
 
 try:
     import psycopg
@@ -81,6 +83,7 @@ class PostgresBackend(StorageBackend):
                 with conn.transaction():
                     for stmt in ANSI_SCHEMA_STATEMENTS:
                         conn.execute(stmt)
+                    apply_postgres_migrations(conn)
 
                     conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_commits_step_fts ON commits "
@@ -144,6 +147,13 @@ class PostgresBackend(StorageBackend):
                         conn.execute(
                             f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {_RLS_APP_ROLE}"
                         )
+                        for append_tbl in sorted(APPEND_ONLY_TABLES):
+                            conn.execute(
+                                f"REVOKE UPDATE, DELETE ON {append_tbl} FROM {_RLS_APP_ROLE}"
+                            )
+                            conn.execute(
+                                f"GRANT SELECT, INSERT ON {append_tbl} TO {_RLS_APP_ROLE}"
+                            )
                         self._use_rls_role = True
 
             self._schema_ready = True

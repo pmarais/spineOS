@@ -196,9 +196,15 @@ def test_email_auth_personal_workspaces_pre_sharing_and_subtree_rbac(tmp_path):
     assert share_res.status_code == 200, share_res.text
 
     # 5. Bob registers and immediately sees both his own workspace and chreod_lab shared with him
+    invite_b = client.post("/v1/auth/invites", headers=a_hdr, json={"email": "bob@example.com"})
+    assert invite_b.status_code == 201, invite_b.text
     reg_b = client.post(
         "/v1/auth/register",
-        json={"email": "bob@example.com", "password": "bob-secure-password"},
+        json={
+            "email": "bob@example.com",
+            "password": "bob-secure-password",
+            "invite_code": invite_b.json()["invite_code"],
+        },
     )
     assert reg_b.status_code == 201
     b_hdr = {"Authorization": f"Bearer {reg_b.json()['token']}"}
@@ -300,12 +306,15 @@ def test_central_dogma_amendment_and_child_inheritance(tmp_path):
         headers=a_hdr,
         json={"email": "worker@lab.org", "role": "operator", "allowed_roots": ["*"]},
     )
+    invite_w = client.post("/v1/auth/invites", headers=a_hdr, json={"email": "worker@lab.org"})
+    assert invite_w.status_code == 201, invite_w.text
     reg_w = client.post(
         "/v1/auth/register",
         json={
             "email": "worker@lab.org",
             "password": "worker-password-123",
             "create_personal_workspace": False,
+            "invite_code": invite_w.json()["invite_code"],
         },
     )
     w_hdr = {"Authorization": f"Bearer {reg_w.json()['token']}"}

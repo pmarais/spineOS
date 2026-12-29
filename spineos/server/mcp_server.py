@@ -378,6 +378,36 @@ def build_mcp_server(
             }
         )
 
+    @mcp.tool()
+    def spine_history(node_id: str, limit: int = 200, offset: int = 0) -> dict[str, Any]:
+        """Return a node's complete commit history and run summaries. The read is access-logged."""
+        from spineos.accesslog import record_access
+
+        p = auth.resolve_active_mcp_principal()
+
+        def _go() -> dict[str, Any]:
+            payload = engine.node_history(p, node_id=node_id, limit=limit, offset=offset)
+            record_access(engine.storage, p, action="read_history", resource=node_id)
+            return {"ok": True, **payload}
+
+        return _run_tool(_go)
+
+    @mcp.tool()
+    def spine_get_run(run_id: str) -> dict[str, Any]:
+        """Fetch one validated run-log record by run_id. The read is access-logged."""
+        from spineos.accesslog import record_access
+        from spineos.runs import RunLogService
+
+        p = auth.resolve_active_mcp_principal()
+
+        def _go() -> dict[str, Any]:
+            record = RunLogService(engine.storage).get_run(p, run_id)
+            engine.open_node(p, node_id=record["node_id"])
+            record_access(engine.storage, p, action="read_run", resource=run_id)
+            return {"ok": True, "run": record}
+
+        return _run_tool(_go)
+
     return mcp
 
 

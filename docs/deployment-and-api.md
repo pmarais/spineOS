@@ -18,6 +18,17 @@ SpineOS v2 is an **API-first engine**, and the exact same binary supports **thre
 
 ---
 
+## Security and science endpoints
+
+See [security-model.md](security-model.md) and [science-run-log.md](science-run-log.md). Additional authenticated routes:
+
+- `POST /v1/auth/invites`, `POST /v1/auth/logout`, `POST /v1/auth/rotate`
+- `GET /v1/nodes/{id}/history`, `GET /v1/nodes/{id}/runs`, `GET /v1/runs/{run_id}`
+- `POST /v1/runs`, `POST /v1/blobs`, `GET /v1/blobs/{sha256}`
+- `GET /v1/contracts/{id}/versions`, `POST /v1/policy`, `POST /v1/checkpoints`
+- `GET /v1/export/client-package`, `GET /v1/nodes/{id}/release-check`
+- MCP: `spine_history`, `spine_get_run`
+
 ## 2. Step-by-Step Local & Server Smoke Test
 
 ### Step 1: Initialize Tenant & Mint Tokens
