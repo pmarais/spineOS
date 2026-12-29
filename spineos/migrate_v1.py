@@ -348,6 +348,7 @@ def _migrate_plainfile_cases(
                 "prev_hash": prev_hash,
                 "event_hash": event_hash,
                 "created_at": ts_utc,
+                "reason": "",
             }
             storage.put(tenant_id, "commits", commit_row)
             folded_state = candidate_state
@@ -546,6 +547,7 @@ def _migrate_slice1_workspaces(
                     "prev_hash": prev_hash,
                     "event_hash": event_hash,
                     "created_at": ts_utc,
+                    "reason": "",
                 },
             )
             folded_state = candidate_state
@@ -682,6 +684,7 @@ def migrate_v1_directory(
             migrated_commits += w_commits
             staged_gates += w_gates
 
+    engine.migrate_legacy_ledger(tenant_id)
     report = engine.doctor(tenant_id)
     if not report.healthy:
         raise ValidationError(

@@ -1,6 +1,6 @@
 # SpineOS v2 — Architecture Reference
 
-SpineOS v2 is a stateless Python state engine (`SpineEngine`) backed by a 7-method dialect-free `StorageBackend` protocol. Zero LLM calls, zero embeddings, and zero database triggers or stored procedures exist inside the engine.
+SpineOS v2 is a stateless Python state engine (`SpineEngine`) backed by a 7-method dialect-free `StorageBackend` protocol. Zero LLM calls and zero embeddings exist inside the engine. Append-only tables (`commits`, `contract_versions`, `run_records`, `raw_blobs`, `access_log`, `checkpoints`) are protected by SQLite and PostgreSQL triggers that reject `UPDATE` and `DELETE`.
 
 ---
 

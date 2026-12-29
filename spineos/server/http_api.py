@@ -94,6 +94,7 @@ class DeviceCompleteRequest(BaseModel):
     password: str
     display_name: str | None = None
     user_code: str | None = None
+    invite_code: str | None = None
 
 
 class RegisterRequest(BaseModel):
@@ -105,6 +106,7 @@ class RegisterRequest(BaseModel):
     create_personal_workspace: bool = True
     workspace_id: str | None = None
     rulepack: str | None = "starter"
+    invite_code: str | None = None
 
 
 class LoginRequest(BaseModel):
@@ -182,6 +184,7 @@ class CommitRequest(BaseModel):
     patch: dict[str, Any]
     status: NodeStatus | None = None
     ack_contracts: dict[str, int] = Field(default_factory=dict)
+    reason: str = ""
 
 
 class ProposeRequest(BaseModel):
@@ -276,6 +279,7 @@ class _MCPPathDispatchMiddleware:
 def create_app(
     engine: SpineEngine,
     accounts: AccountStore | None = None,
+    registration_mode: str | None = None,
 ) -> FastAPI:
     """Construct the SpineOS v2 FastAPI REST server + mounted Remote HTTP MCP endpoint."""
     account_store = accounts
@@ -285,6 +289,36 @@ def create_app(
             account_store = AccountStore(storage_dir)
         else:
             account_store = AccountStore(Path(".spine_data"))
+
+    import os
+    from pathlib import Path as _Path
+
+    from spineos.accesslog import record_access
+    from spineos.blobs import BlobStore
+    from spineos.checkpoint import CheckpointService
+    from spineos.client_export import build_client_package
+    from spineos.runs import RunLogService
+
+    mode = (registration_mode or os.environ.get("SPINE_REGISTRATION", "invite")).strip().lower()
+    if mode not in ("open", "invite", "closed"):
+        mode = "invite"
+
+    data_dir = getattr(engine.storage, "data_dir", None) or _Path(
+        os.environ.get("SPINE_DATA_DIR", ".spine_data")
+    )
+    blob_store = BlobStore(data_dir, engine.storage)
+    run_service = RunLogService(engine.storage, blobs=blob_store)
+    checkpoints = CheckpointService(engine.storage, data_dir)
+
+    # Upgrade path: backfill genesis commits for tenants created before this release.
+    if getattr(engine.storage, "data_dir", None) is not None:
+        for db_file in _Path(engine.storage.data_dir).glob("*.db"):
+            if db_file.name.startswith("_"):
+                continue
+            try:
+                engine.migrate_legacy_ledger(db_file.stem)
+            except Exception:
+                pass
 
     auth = Authenticator(engine.storage, accounts=account_store)
     initial_mcp = build_mcp_server(engine, authenticator=auth)
@@ -309,6 +343,16 @@ def create_app(
     require_principal = auth.fastapi_dependency()
     require_user = auth.user_dependency()
 
+    def _enforce_registration(email: str, invite_code: str | None) -> None:
+        if mode == "open":
+            return
+        if mode == "closed":
+            raise PermissionDeniedError("Registration is closed on this server")
+        # invite mode: first account may bootstrap the server; later accounts need an invite.
+        if account_store.user_count() == 0:
+            return
+        account_store.consume_invite(invite_code or "", email)
+
     def _provision_workspace(
         *,
         tenant_id: str,
@@ -317,6 +361,11 @@ def create_app(
         mint_owner_token: bool = False,
     ) -> dict[str, Any]:
         validate_tenant_id(tenant_id)
+        if account_store.list_workspace_members(tenant_id):
+            raise ValidationError(
+                f"Workspace {tenant_id!r} already exists; choose a different tenant_id",
+                code="WORKSPACE_EXISTS",
+            )
         engine.storage.init_tenant(tenant_id)
         seeded: list[str] = []
         if rulepack:
@@ -412,6 +461,7 @@ def create_app(
     @app.post("/v1/auth/device/complete")
     def api_auth_device_complete(body: DeviceCompleteRequest) -> dict[str, Any]:
         if body.mode == "register":
+            _enforce_registration(body.email, body.invite_code)
             reg = account_store.register_user(
                 email=body.email,
                 password=body.password,
@@ -461,6 +511,12 @@ def create_app(
 
     @app.post("/v1/auth/register", status_code=201)
     def api_auth_register(body: RegisterRequest) -> dict[str, Any]:
+        _enforce_registration(body.email, body.invite_code)
+        if body.workspace_id and account_store.list_workspace_members(body.workspace_id):
+            raise ValidationError(
+                f"Workspace {body.workspace_id!r} already exists; registration cannot join it as owner",
+                code="WORKSPACE_EXISTS",
+            )
         reg = account_store.register_user(
             email=body.email,
             password=body.password,
@@ -494,6 +550,33 @@ def create_app(
             password=body.password,
             label=body.label,
         )
+
+    @app.post("/v1/auth/logout")
+    def api_auth_logout(
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        user = auth.resolve_user(authorization)
+        raw = (authorization or "").split(" ", 1)[-1].strip()
+        account_store.revoke_user_token(raw)
+        return {"revoked": True, "email": user["email"]}
+
+    @app.post("/v1/auth/rotate")
+    def api_auth_rotate(
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        raw = (authorization or "").split(" ", 1)[-1].strip()
+        return account_store.rotate_user_token(raw)
+
+    @app.post("/v1/auth/invites", status_code=201)
+    def api_create_invite(
+        body: dict[str, Any],
+        user: dict[str, Any] = Depends(require_user),
+    ) -> dict[str, Any]:
+        # Any signed-in user who owns at least one workspace may issue invites.
+        owned = [w for w in account_store.list_user_workspaces(user["email"]) if w["role"] == "owner"]
+        if not owned:
+            raise PermissionDeniedError("Only workspace owners can issue registration invites")
+        return account_store.create_invite(created_by=user["email"], email=body.get("email"))
 
     @app.get("/v1/auth/me")
     def api_auth_me(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
@@ -760,6 +843,7 @@ def create_app(
             patch=body.patch,
             status=body.status,
             ack_contracts=body.ack_contracts,
+            reason=body.reason,
         )
         return entry.model_dump()
 
@@ -873,7 +957,7 @@ def create_app(
 
     @app.get("/v1/doctor")
     def api_doctor(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
-        return engine.doctor(principal.tenant_id).model_dump()
+        return engine.doctor(principal.tenant_id, principal=principal).model_dump()
 
     @app.post("/v1/onboard/records", status_code=201)
     def api_onboard_records(
@@ -891,5 +975,176 @@ def create_app(
             stage_signoff_gate=body.stage_signoff_gate,
             field_map=body.field_map,
         )
+
+    @app.get("/v1/nodes/{node_id}/history")
+    def api_node_history(
+        node_id: str,
+        limit: int = Query(default=200, ge=1, le=1000),
+        offset: int = Query(default=0, ge=0),
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        payload = engine.node_history(principal, node_id=node_id, limit=limit, offset=offset)
+        record_access(engine.storage, principal, action="read_history", resource=node_id)
+        return payload
+
+    @app.get("/v1/nodes/{node_id}/release-check")
+    def api_release_check(
+        node_id: str,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        return engine.check_release(principal, node_id=node_id)
+
+    @app.post("/v1/blobs", status_code=201)
+    def api_put_blob(
+        body: dict[str, Any],
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        import base64
+
+        raw_b64 = body.get("content_base64")
+        if not isinstance(raw_b64, str) or not raw_b64:
+            raise ValidationError("content_base64 is required")
+        data = base64.b64decode(raw_b64)
+        return blob_store.put(principal, data, mime=str(body.get("mime") or "application/octet-stream"))
+
+    @app.get("/v1/blobs/{digest}")
+    def api_get_blob(digest: str, principal: Principal = Depends(require_principal)):
+        from fastapi.responses import Response
+
+        data = blob_store.get(principal.tenant_id, digest)
+        record_access(engine.storage, principal, action="read_blob", resource=digest)
+        return Response(content=data, media_type="application/octet-stream")
+
+    @app.post("/v1/runs", status_code=201)
+    def api_put_run(
+        body: dict[str, Any],
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        return run_service.put_run(engine, principal, body)
+
+    @app.get("/v1/runs/{run_id}")
+    def api_get_run(
+        run_id: str,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        record = run_service.get_run(principal, run_id)
+        engine.open_node(principal, node_id=record["node_id"])
+        record_access(engine.storage, principal, action="read_run", resource=run_id)
+        return record
+
+    @app.get("/v1/nodes/{node_id}/runs")
+    def api_list_runs(
+        node_id: str,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        engine.open_node(principal, node_id=node_id)
+        record_access(engine.storage, principal, action="list_runs", resource=node_id)
+        return {"runs": run_service.list_runs(principal, node_id=node_id)}
+
+    @app.get("/v1/contracts/{contract_id}/versions")
+    def api_contract_versions(
+        contract_id: str,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        rows = engine.storage.query(
+            principal.tenant_id,
+            "contract_versions",
+            filters={"contract_id": contract_id},
+            order_by=[("version", "ASC")],
+        )
+        return {
+            "contract_id": contract_id,
+            "versions": [
+                {
+                    "version": int(r["version"]),
+                    "title": r["title"],
+                    "spec": __import__("json").loads(r["spec_json"]),
+                    "spec_hash": r["spec_hash"],
+                    "updated_by": r["updated_by"],
+                    "updated_at": r["updated_at"],
+                }
+                for r in rows
+            ],
+        }
+
+    @app.get("/v1/contracts/{contract_id}/versions/{version}")
+    def api_contract_version(
+        contract_id: str,
+        version: int,
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        row = engine.storage.get_one(
+            principal.tenant_id,
+            "contract_versions",
+            {"contract_id": contract_id, "version": version},
+        )
+        if row is None:
+            from spineos.models import NotFoundError
+
+            raise NotFoundError(f"Contract {contract_id!r} version {version} not found")
+        return {
+            "contract_id": contract_id,
+            "version": int(row["version"]),
+            "title": row["title"],
+            "spec": __import__("json").loads(row["spec_json"]),
+            "spec_hash": row["spec_hash"],
+        }
+
+    @app.post("/v1/policy")
+    def api_set_policy(
+        body: dict[str, Any],
+        principal: Principal = Depends(require_principal),
+    ) -> dict[str, Any]:
+        return engine.set_workspace_policy(
+            principal,
+            require_signed_approvals=body.get("require_signed_approvals"),
+            require_change_reason=body.get("require_change_reason"),
+        )
+
+    @app.get("/v1/policy")
+    def api_get_policy(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+        return engine.get_workspace_policy(principal.tenant_id)
+
+    @app.post("/v1/checkpoints", status_code=201)
+    def api_create_checkpoint(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+        return checkpoints.create(principal)
+
+    @app.get("/v1/checkpoints/latest")
+    def api_latest_checkpoint(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+        latest = checkpoints.latest(principal.tenant_id)
+        if latest is None:
+            from spineos.models import NotFoundError
+
+            raise NotFoundError("No checkpoint has been published yet")
+        record_access(engine.storage, principal, action="read_checkpoint", resource="latest")
+        return latest
+
+    @app.get("/v1/export/client-package")
+    def api_client_package(
+        root: str | None = Query(default=None),
+        principal: Principal = Depends(require_principal),
+    ):
+        from fastapi.responses import Response
+
+        blob = build_client_package(
+            engine, principal, run_service, blob_store, root_node_id=root
+        )
+        record_access(
+            engine.storage, principal, action="export_client_package", resource=root or "*"
+        )
+        return Response(
+            content=blob,
+            media_type="application/zip",
+            headers={"Content-Disposition": "attachment; filename=client-package.zip"},
+        )
+
+    @app.get("/v1/access-log")
+    def api_access_log(principal: Principal = Depends(require_principal)) -> dict[str, Any]:
+        if principal.role not in ("owner", "auditor"):
+            raise PermissionDeniedError("Only owner or auditor can read the access log")
+        rows = engine.storage.query(
+            principal.tenant_id, "access_log", order_by=[("created_at", "ASC")]
+        )
+        return {"events": rows}
 
     return app

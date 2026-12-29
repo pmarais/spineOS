@@ -112,6 +112,10 @@ def render_login_page(*, user_code: str = "") -> str:
       <label for="password">Password</label>
       <input id="password" type="password" required minlength="8" autocomplete="current-password" placeholder="At least 8 characters">
     </div>
+    <div class="field hidden" id="invite-wrap">
+      <label for="invite_code">Invite code</label>
+      <input id="invite_code" type="text" autocomplete="off" placeholder="Required after the first account">
+    </div>
     <button class="submit" id="submit-btn" type="submit">Sign in</button>
   </form>
 
@@ -122,6 +126,7 @@ def render_login_page(*, user_code: str = "") -> str:
   const tabLogin = document.getElementById('tab-login');
   const tabReg = document.getElementById('tab-register');
   const nameWrap = document.getElementById('name-wrap');
+  const inviteWrap = document.getElementById('invite-wrap');
   const heading = document.getElementById('heading');
   const submitBtn = document.getElementById('submit-btn');
   const pwInput = document.getElementById('password');
@@ -134,6 +139,7 @@ def render_login_page(*, user_code: str = "") -> str:
     tabLogin.setAttribute('aria-pressed', String(!isReg));
     tabReg.setAttribute('aria-pressed', String(isReg));
     nameWrap.classList.toggle('hidden', !isReg);
+    inviteWrap.classList.toggle('hidden', !isReg);
     heading.textContent = isReg ? 'Create your SpineOS account' : 'Sign in to SpineOS';
     submitBtn.textContent = isReg ? 'Create account & connect' : 'Sign in & connect';
     pwInput.setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
@@ -154,6 +160,7 @@ def render_login_page(*, user_code: str = "") -> str:
         password: pwInput.value,
         display_name: document.getElementById('display_name').value.trim() || null,
         user_code: document.getElementById('user_code').value.trim() || null,
+        invite_code: document.getElementById('invite_code').value.trim() || null,
       }};
       const res = await fetch('/v1/auth/device/complete', {{
         method: 'POST',

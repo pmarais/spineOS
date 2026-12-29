@@ -79,23 +79,11 @@ def set_dogma(
         engine.open_node(principal, node_id=root_id)
 
     dogma_tag = f"dogma:{root_id}"
-    # Ensure dogma:<root_id> tag is attached to the project root so every child track inherits it
-    with engine.storage.transaction(principal.tenant_id):
-        row = engine.storage.get_one(principal.tenant_id, "nodes", {"node_id": root_id})
-        if row is not None:
-            tags = json.loads(row["tags_json"])
-            if dogma_tag not in tags:
-                tags.append(dogma_tag)
-                updated_row = dict(row)
-                updated_row["tags_json"] = json.dumps(tags)
-                engine.storage.put(
-                    principal.tenant_id,
-                    "nodes",
-                    updated_row,
-                    expected_version=int(row["version"]),
-                )
-
     fresh = engine.open_node(principal, node_id=root_id)
+    tags = list(fresh.node.tags)
+    tags_changed = dogma_tag not in tags
+    if tags_changed:
+        tags.append(dogma_tag)
     current_promise = dict(fresh.promise_chain[0].promise)
     existing_dogma = dict(current_promise.get("central_dogma") or {})
 
@@ -141,13 +129,17 @@ def set_dogma(
 
     next_action = fresh.node.state.get("next_action") or f"Execute tracks under {root_id}"
     amend_summary = (summary or f"Updated Central Dogma workflow for '{root_id}'").strip()
+    amend_patch: dict[str, Any] = {"promise": current_promise, "next_action": next_action}
+    if tags_changed:
+        amend_patch["_tags"] = tags
     engine.commit(
         principal,
         node_id=root_id,
         expected_version=fresh.node.version,
         kind="promise_amend",
         summary=amend_summary,
-        patch={"promise": current_promise, "next_action": next_action},
+        patch=amend_patch,
+        reason="Update project playbook",
     )
 
     return get_dogma(engine, principal, node_id=root_id)

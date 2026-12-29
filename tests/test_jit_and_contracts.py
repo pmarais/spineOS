@@ -210,7 +210,7 @@ def test_jit_funnel_token_bounds_on_150_rule_200_commit_fixture(tmp_path: Path) 
     # --- Doctor audit across all 201 commits and 150 rules ---
     report = engine.doctor(tenant)
     assert report.healthy, report.issues
-    assert report.checked_commits == 201
+    assert report.checked_commits == 205
     assert report.checked_rules == 150
 
 

@@ -334,7 +334,7 @@ class _RLSRecordingPgConn:
     def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> _RLSRecordingPgCursor:
         stripped = sql.strip()
 
-        if stripped.startswith(("ALTER TABLE ", "DROP POLICY ", "CREATE POLICY ", "CREATE INDEX IF NOT EXISTS idx_commits_step_fts", "DO $$", "GRANT ")):
+        if stripped.startswith(("ALTER TABLE ", "DROP POLICY ", "CREATE POLICY ", "CREATE INDEX IF NOT EXISTS idx_commits_step_fts", "DO $$", "GRANT ", "REVOKE ", "CREATE OR REPLACE FUNCTION", "DROP TRIGGER ", "CREATE TRIGGER ")):
             self._pool.ddl_log.append(stripped)
             return _RLSRecordingPgCursor([], 0)
 

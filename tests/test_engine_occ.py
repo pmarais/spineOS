@@ -99,7 +99,9 @@ def test_occ_commit_conflict_returns_fresh_open_node_and_concurrent_race(
         patch={"batch_1_ic50_nm": 42.5, "next_action": "Optimize R1 group"},
     )
     assert c1.node_version == 1
-    assert c1.prev_hash == ""
+    genesis = engine.node_history(owner, node_id="prog_1")["commits"][0]
+    assert genesis["kind"] == "genesis"
+    assert c1.prev_hash == genesis["event_hash"]
 
     # Stale expected_version=0 triggers 409 OCCConflictError carrying fresh open_node
     with pytest.raises(OCCConflictError) as exc_info:
@@ -179,7 +181,7 @@ def test_commit_hash_chain_and_timestamp_tamper_evidence(
         tenant_id=owner.tenant_id,
         node_id="litigation_1",
         node_version=1,
-        prev_hash="",
+        prev_hash=c1.prev_hash,
         actor_id="alice",
         author_id="alice",
         kind="decision",
@@ -192,6 +194,7 @@ def test_commit_hash_chain_and_timestamp_tamper_evidence(
     # Mutate created_at directly in SQLite behind engine's back -> doctor MUST catch tamper
     db_file = tmp_path / "tenants" / f"{owner.tenant_id}.db"
     conn = sqlite3.connect(str(db_file))
+    conn.execute("DROP TRIGGER IF EXISTS trg_commits_no_update")
     conn.execute(
         "UPDATE commits SET created_at = '2099-01-01T00:00:00Z' WHERE commit_id = ?",
         (c1.commit_id,),

@@ -14,6 +14,7 @@ from spineos.hashing import (
     compute_spec_hash,
     ensure_canonical_json_str,
     hash_token,
+    sha256_hex,
     utc_now_iso,
     verify_ed25519_signature,
 )
@@ -60,8 +61,17 @@ from spineos.storage.base import StorageBackend, validate_tenant_id
 VALID_ROLES: frozenset[str] = frozenset({"owner", "operator", "agent", "auditor"})
 VALID_NODE_STATUSES: frozenset[str] = frozenset({"open", "blocked", "done", "cancelled"})
 VALID_COMMIT_KINDS: frozenset[str] = frozenset(
-    {"step", "decision", "dead_end", "promise_amend", "reconcile_contract", "gate_receipt"}
+    {
+        "genesis",
+        "step",
+        "decision",
+        "dead_end",
+        "promise_amend",
+        "reconcile_contract",
+        "gate_receipt",
+    }
 )
+USER_COMMIT_KINDS: frozenset[str] = VALID_COMMIT_KINDS - {"genesis", "gate_receipt"}
 VALID_RULE_TIERS: frozenset[str] = frozenset({"kernel", "tag", "action"})
 VALID_GATE_KINDS: frozenset[str] = frozenset({"action", "stage"})
 
@@ -85,8 +95,11 @@ class SpineEngine:
         raw_token: str,
         allowed_roots: list[str] | None = None,
         ed25519_pubkey: str | None = None,
+        ttl_seconds: int | None = None,
     ) -> Principal:
         """Create or update a tenant principal with SHA-256 hashed Bearer token."""
+        import os
+
         validate_tenant_id(tenant_id)
         if role not in VALID_ROLES:
             raise ValidationError(f"Invalid role: {role!r}")
@@ -99,6 +112,16 @@ class SpineEngine:
         if not roots:
             raise ValidationError("allowed_roots must contain '*' or at least one root node_id")
 
+        from datetime import datetime, timedelta, timezone
+
+        now = utc_now_iso()
+        if ttl_seconds is None:
+            ttl_seconds = int(os.environ.get("SPINE_TOKEN_TTL_SECONDS", str(90 * 24 * 3600)))
+        expires_at = None
+        if ttl_seconds is not None and ttl_seconds > 0:
+            expires_at = (
+                datetime.now(timezone.utc) + timedelta(seconds=int(ttl_seconds))
+            ).strftime("%Y-%m-%dT%H:%M:%SZ")
         row = {
             "tenant_id": tenant_id,
             "actor_id": actor_id,
@@ -106,7 +129,9 @@ class SpineEngine:
             "token_sha256": hash_token(raw_token),
             "allowed_roots_json": canonical_json(roots),
             "ed25519_pubkey": ed25519_pubkey,
-            "created_at": utc_now_iso(),
+            "created_at": now,
+            "expires_at": expires_at,
+            "revoked": 0,
         }
         with self.storage.transaction(tenant_id):
             self.storage.put(tenant_id, "principals", row)
@@ -190,6 +215,8 @@ class SpineEngine:
             if not inserted:
                 raise ValidationError(f"Node {node_id!r} already exists")
 
+            self._write_genesis_commit(principal, row)
+
             if bind_contracts:
                 for cid in bind_contracts:
                     contract = self.storage.get_one(tenant_id, "contracts", {"contract_id": cid})
@@ -272,6 +299,21 @@ class SpineEngine:
                     f"Concurrent contract update conflict on {contract_id!r}",
                     code="CONTRACT_VERSION_CONFLICT",
                 )
+            self.storage.put(
+                tenant_id,
+                "contract_versions",
+                {
+                    "tenant_id": tenant_id,
+                    "contract_id": contract_id,
+                    "version": new_version,
+                    "title": title,
+                    "spec_json": spec_json_str,
+                    "spec_hash": spec_hash,
+                    "updated_by": principal.actor_id,
+                    "updated_at": now,
+                    "reason": "",
+                },
+            )
             return {
                 "contract_id": contract_id,
                 "version": new_version,
@@ -400,10 +442,13 @@ class SpineEngine:
         patch: dict[str, Any],
         status: NodeStatus | None = None,
         ack_contracts: dict[str, int] | None = None,
+        reason: str = "",
     ) -> CommitEntry:
         """Execute an atomic OCC commit on node_id enforcing contracts, gates, and preconditions."""
         if kind == "gate_receipt":
             raise ValidationError("gate_receipt commits can only be written via spine_gate")
+        if kind == "genesis":
+            raise ValidationError("genesis commits are written only at node creation")
         return self._execute_commit(
             principal=principal,
             author_id=principal.effective_author_id,
@@ -415,6 +460,7 @@ class SpineEngine:
             status=status,
             ack_contracts=ack_contracts or {},
             internal_gate_receipt=False,
+            reason=reason,
         )
 
     def _execute_commit(
@@ -430,9 +476,13 @@ class SpineEngine:
         status: NodeStatus | None,
         ack_contracts: dict[str, int],
         internal_gate_receipt: bool,
+        reason: str = "",
     ) -> CommitEntry:
         if kind not in VALID_COMMIT_KINDS:
             raise ValidationError(f"Invalid commit kind: {kind!r}")
+        if not isinstance(reason, str):
+            raise ValidationError("reason must be a string")
+        reason = reason.strip()
         if not isinstance(summary, str) or not summary.strip():
             raise ValidationError("Commit summary must be non-empty")
         if kind in SUMMARY_CAPPED_KINDS and len(summary) > MAX_PINNED_SUMMARY_CHARS:
@@ -512,17 +562,40 @@ class SpineEngine:
             elif isinstance(clean_patch.get("status"), str) and clean_patch["status"] in VALID_NODE_STATUSES:
                 new_status = clean_patch["status"]
 
+            new_tags = json.loads(node_row["tags_json"])
+            if "_tags" in clean_patch:
+                if not isinstance(clean_patch["_tags"], list):
+                    raise ValidationError("_tags must be a list of strings")
+                new_tags = sorted({str(t) for t in clean_patch["_tags"]})
+
+            state_patch = {k: v for k, v in clean_patch.items() if k != "_tags"}
             if kind == "promise_amend":
-                if "promise" in clean_patch and isinstance(clean_patch["promise"], dict):
-                    new_promise = {**old_promise, **clean_patch["promise"]}
-                    state_delta = {k: v for k, v in clean_patch.items() if k != "promise"}
+                if "promise" in state_patch and isinstance(state_patch["promise"], dict):
+                    new_promise = {**old_promise, **state_patch["promise"]}
+                    state_delta = {k: v for k, v in state_patch.items() if k != "promise"}
                     new_state = {**old_state, **state_delta}
                 else:
-                    new_promise = {**old_promise, **clean_patch}
+                    new_promise = {**old_promise, **state_patch}
                     new_state = dict(old_state)
             else:
                 new_promise = old_promise
-                new_state = {**old_state, **clean_patch}
+                new_state = {**old_state, **state_patch}
+
+            policy = self.get_workspace_policy(tenant_id)
+            if policy.get("require_change_reason"):
+                edited = [
+                    k
+                    for k, v in state_patch.items()
+                    if k not in ("promise", "next_action", "status")
+                    and k in old_state
+                    and old_state.get(k) != v
+                ]
+                if edited and not reason:
+                    raise ValidationError(
+                        "reason is required when editing existing state keys: "
+                        + ", ".join(sorted(edited)),
+                        code="REASON_REQUIRED",
+                    )
 
             if is_exploratory:
                 new_state["_exploratory"] = True
@@ -544,14 +617,17 @@ class SpineEngine:
                 order_by=[("node_version", "DESC")],
                 limit=1,
             )
-            if actual_version == 0:
-                prev_hash = ""
-            else:
-                if not latest_commits or int(latest_commits[0]["node_version"]) != actual_version:
-                    raise ValidationError(
-                        f"Corrupted commit chain on {node_id!r} at version {actual_version}"
-                    )
-                prev_hash = latest_commits[0]["event_hash"]
+            if not latest_commits:
+                raise ValidationError(
+                    f"Node {node_id!r} is missing its genesis commit",
+                    code="MISSING_GENESIS",
+                )
+            latest_ver = int(latest_commits[0]["node_version"])
+            if latest_ver != actual_version:
+                raise ValidationError(
+                    f"Corrupted commit chain on {node_id!r} at version {actual_version}"
+                )
+            prev_hash = latest_commits[0]["event_hash"]
 
             new_version = actual_version + 1
             now = utc_now_iso()
@@ -567,6 +643,7 @@ class SpineEngine:
                 summary=summary,
                 patch_json=patch_json_str,
                 created_at=now,
+                reason=reason,
             )
             commit_row = {
                 "commit_id": f"cmt_{uuid.uuid4().hex[:16]}",
@@ -581,6 +658,7 @@ class SpineEngine:
                 "prev_hash": prev_hash,
                 "event_hash": event_hash,
                 "created_at": now,
+                "reason": reason,
             }
             if not self.storage.put(tenant_id, "commits", commit_row):
                 fresh = self._build_open_node_from_chain(
@@ -597,6 +675,7 @@ class SpineEngine:
                 **node_row,
                 "promise_json": canonical_json(new_promise),
                 "state_json": canonical_json(new_state),
+                "tags_json": canonical_json(new_tags),
                 "status": new_status,
                 "version": new_version,
                 "updated_at": now,
@@ -1074,9 +1153,15 @@ class SpineEngine:
                     if approver_record and approver_record.get("ed25519_pubkey")
                     else principal.ed25519_pubkey
                 )
-                if pubkey:
+                policy = self.get_workspace_policy(tenant_id)
+                if policy.get("require_signed_approvals") and not pubkey:
+                    raise PermissionDeniedError(
+                        "Workspace policy requires an Ed25519 signing key for gate approval",
+                        code="SIGNATURE_REQUIRED",
+                    )
+                if pubkey or policy.get("require_signed_approvals"):
                     msg = f"{gate_id}:{gate_row['payload_hash']}".encode("utf-8")
-                    if not approval_sig or not verify_ed25519_signature(
+                    if not approval_sig or not pubkey or not verify_ed25519_signature(
                         pubkey, msg, approval_sig
                     ):
                         raise PermissionDeniedError(
@@ -1114,6 +1199,15 @@ class SpineEngine:
                     raise ValidationError("op='pass' is only valid for stage gates")
                 if op == "pass" and principal.role not in ("owner", "operator"):
                     raise PermissionDeniedError("Only owner or operator can pass stage gates")
+
+                if gate_row["action_verb"] == "release":
+                    release = self.check_release(principal, node_id=gate_row["node_id"])
+                    if not release["releasable"]:
+                        raise PreconditionFailedError(
+                            "Release blocked until every planned run is logged, including failed runs",
+                            code="RELEASE_RUNS_INCOMPLETE",
+                            details=release,
+                        )
 
                 if gate_row["status"] == "STAGED":
                     raise PreconditionFailedError(
@@ -1324,16 +1418,344 @@ class SpineEngine:
     # Integrity Doctor
     # ------------------------------------------------------------------
 
-    def doctor(self, tenant_id: str) -> DoctorReport:
+    def _write_genesis_commit(self, principal: Principal, node_row: dict[str, Any]) -> None:
+        tenant_id = principal.tenant_id
+        patch = {
+            "title": node_row["title"],
+            "parent_id": node_row["parent_id"],
+            "owner_id": node_row["owner_id"],
+            "tags": json.loads(node_row["tags_json"]),
+            "promise": json.loads(node_row["promise_json"]),
+            "state": json.loads(node_row["state_json"]),
+            "status": node_row["status"],
+            "exploratory": bool(node_row["exploratory"]),
+        }
+        patch_json = canonical_json(patch)
+        created_at = node_row["created_at"]
+        event_hash = compute_commit_hash(
+            tenant_id=tenant_id,
+            node_id=node_row["node_id"],
+            node_version=0,
+            prev_hash="",
+            actor_id=principal.actor_id,
+            author_id=principal.effective_author_id,
+            kind="genesis",
+            summary=f"Created node {node_row['node_id']}",
+            patch_json=patch_json,
+            created_at=created_at,
+        )
+        self.storage.put(
+            tenant_id,
+            "commits",
+            {
+                "commit_id": f"cmt_{uuid.uuid4().hex[:16]}",
+                "tenant_id": tenant_id,
+                "node_id": node_row["node_id"],
+                "node_version": 0,
+                "actor_id": principal.actor_id,
+                "author_id": principal.effective_author_id,
+                "kind": "genesis",
+                "summary": f"Created node {node_row['node_id']}",
+                "patch_json": patch_json,
+                "prev_hash": "",
+                "event_hash": event_hash,
+                "created_at": created_at,
+                "reason": "",
+            },
+        )
+
+    def get_workspace_policy(self, tenant_id: str) -> dict[str, Any]:
+        self.storage.init_tenant(tenant_id)
+        row = self.storage.get_one(tenant_id, "workspace_policy", {"tenant_id": tenant_id})
+        if row is None:
+            return {
+                "tenant_id": tenant_id,
+                "require_signed_approvals": False,
+                "require_change_reason": False,
+            }
+        return {
+            "tenant_id": tenant_id,
+            "require_signed_approvals": bool(row["require_signed_approvals"]),
+            "require_change_reason": bool(row["require_change_reason"]),
+            "updated_by": row["updated_by"],
+            "updated_at": row["updated_at"],
+        }
+
+    def set_workspace_policy(
+        self,
+        principal: Principal,
+        *,
+        require_signed_approvals: bool | None = None,
+        require_change_reason: bool | None = None,
+    ) -> dict[str, Any]:
+        if principal.role != "owner":
+            raise PermissionDeniedError("Only owner can change workspace policy")
+        current = self.get_workspace_policy(principal.tenant_id)
+        row = {
+            "tenant_id": principal.tenant_id,
+            "require_signed_approvals": int(
+                current["require_signed_approvals"]
+                if require_signed_approvals is None
+                else require_signed_approvals
+            ),
+            "require_change_reason": int(
+                current["require_change_reason"]
+                if require_change_reason is None
+                else require_change_reason
+            ),
+            "updated_by": principal.actor_id,
+            "updated_at": utc_now_iso(),
+        }
+        self.storage.put(principal.tenant_id, "workspace_policy", row)
+        return self.get_workspace_policy(principal.tenant_id)
+
+    def migrate_legacy_ledger(self, tenant_id: str) -> int:
+        """Backfill genesis commits for pre-upgrade nodes and rehash their chains."""
+        validate_tenant_id(tenant_id)
+        self.storage.init_tenant(tenant_id)
+        migrated = 0
+        nodes = self.storage.query(tenant_id, "nodes")
+        for node in nodes:
+            commits = self.storage.query(
+                tenant_id,
+                "commits",
+                filters={"node_id": node["node_id"]},
+                order_by=[("node_version", "ASC")],
+            )
+            if commits and int(commits[0]["node_version"]) == 0 and commits[0]["kind"] == "genesis":
+                continue
+            if commits and commits[0]["prev_hash"] not in ("", None):
+                # Looks tampered rather than legacy; leave for doctor.
+                continue
+            self._migrate_one_legacy_node(tenant_id, node, commits)
+            migrated += 1
+        # Backfill contract version history from current contract rows.
+        for contract in self.storage.query(tenant_id, "contracts"):
+            existing = self.storage.get_one(
+                tenant_id,
+                "contract_versions",
+                {"contract_id": contract["contract_id"], "version": int(contract["version"])},
+            )
+            if existing is None:
+                self.storage.put(
+                    tenant_id,
+                    "contract_versions",
+                    {
+                        "tenant_id": tenant_id,
+                        "contract_id": contract["contract_id"],
+                        "version": int(contract["version"]),
+                        "title": contract["title"],
+                        "spec_json": contract["spec_json"],
+                        "spec_hash": contract["spec_hash"],
+                        "updated_by": contract["updated_by"],
+                        "updated_at": contract["updated_at"],
+                        "reason": "legacy backfill",
+                    },
+                )
+        return migrated
+
+    def _migrate_one_legacy_node(
+        self, tenant_id: str, node: dict[str, Any], commits: list[dict[str, Any]]
+    ) -> None:
+        patch = {
+            "legacy_baseline": True,
+            "baseline_version": int(node["version"]),
+            "title": node["title"],
+            "parent_id": node["parent_id"],
+            "owner_id": node["owner_id"],
+            "tags": json.loads(node["tags_json"]),
+            "promise": json.loads(node["promise_json"]),
+            "state": json.loads(node["state_json"]),
+            "status": node["status"],
+            "exploratory": bool(node["exploratory"]),
+        }
+        patch_json = canonical_json(patch)
+        created_at = node["created_at"]
+        actor = node["owner_id"]
+        event_hash = compute_commit_hash(
+            tenant_id=tenant_id,
+            node_id=node["node_id"],
+            node_version=0,
+            prev_hash="",
+            actor_id=actor,
+            author_id=actor,
+            kind="genesis",
+            summary=f"Legacy genesis baseline for {node['node_id']}",
+            patch_json=patch_json,
+            created_at=created_at,
+        )
+        # Append-only triggers block UPDATE; drop them for this controlled rehash.
+        self._without_append_only_triggers(tenant_id, lambda: None)
+        genesis_row = {
+            "commit_id": f"cmt_{uuid.uuid4().hex[:16]}",
+            "tenant_id": tenant_id,
+            "node_id": node["node_id"],
+            "node_version": 0,
+            "actor_id": actor,
+            "author_id": actor,
+            "kind": "genesis",
+            "summary": f"Legacy genesis baseline for {node['node_id']}",
+            "patch_json": patch_json,
+            "prev_hash": "",
+            "event_hash": event_hash,
+            "created_at": created_at,
+            "reason": "",
+        }
+
+        def _write() -> None:
+            self.storage.put(tenant_id, "commits", genesis_row)
+            prev = event_hash
+            for c in commits:
+                new_hash = compute_commit_hash(
+                    tenant_id=c["tenant_id"],
+                    node_id=c["node_id"],
+                    node_version=int(c["node_version"]),
+                    prev_hash=prev,
+                    actor_id=c["actor_id"],
+                    author_id=c["author_id"],
+                    kind=c["kind"],
+                    summary=c["summary"],
+                    patch_json=c["patch_json"],
+                    created_at=c["created_at"],
+                    reason=c.get("reason") or "",
+                )
+                self._rewrite_commit_hashes(tenant_id, c["commit_id"], prev, new_hash)
+                prev = new_hash
+
+        self._without_append_only_triggers(tenant_id, _write)
+
+    def _rewrite_commit_hashes(
+        self, tenant_id: str, commit_id: str, prev_hash: str, event_hash: str
+    ) -> None:
+        storage = self.storage
+        if hasattr(storage, "_db_path"):
+            conn = storage._open_conn(storage._db_path(tenant_id))
+            try:
+                conn.execute(
+                    "UPDATE commits SET prev_hash = ?, event_hash = ? WHERE commit_id = ?",
+                    (prev_hash, event_hash, commit_id),
+                )
+            finally:
+                conn.close()
+            return
+        # Postgres path
+        with storage.transaction(tenant_id):
+            tx_map = storage._active_tx.get()
+            conn = tx_map[tenant_id].conn
+            conn.execute(
+                "UPDATE commits SET prev_hash = %s, event_hash = %s WHERE commit_id = %s",
+                (prev_hash, event_hash, commit_id),
+            )
+
+    def _without_append_only_triggers(self, tenant_id: str, fn) -> None:
+        storage = self.storage
+        from spineos.storage.base import APPEND_ONLY_TABLES
+        from spineos.storage.migrate import apply_postgres_migrations, apply_sqlite_migrations
+
+        if hasattr(storage, "_db_path"):
+            conn = storage._open_conn(storage._db_path(tenant_id))
+            try:
+                for table in APPEND_ONLY_TABLES:
+                    conn.execute(f"DROP TRIGGER IF EXISTS trg_{table}_no_update")
+                    conn.execute(f"DROP TRIGGER IF EXISTS trg_{table}_no_delete")
+                fn()
+                apply_sqlite_migrations(conn)
+            finally:
+                conn.close()
+            return
+        with storage.transaction(tenant_id):
+            tx_map = storage._active_tx.get()
+            conn = tx_map[tenant_id].conn
+            for table in APPEND_ONLY_TABLES:
+                conn.execute(f"DROP TRIGGER IF EXISTS trg_{table}_no_update ON {table}")
+                conn.execute(f"DROP TRIGGER IF EXISTS trg_{table}_no_delete ON {table}")
+            fn()
+            apply_postgres_migrations(conn)
+
+    def node_history(
+        self,
+        principal: Principal,
+        *,
+        node_id: str,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        chain = self._get_ancestor_chain(principal.tenant_id, node_id)
+        self._assert_chain_access(chain, principal.allowed_roots)
+        rows = self.storage.query(
+            principal.tenant_id,
+            "commits",
+            filters={"node_id": node_id},
+            order_by=[("node_version", "ASC")],
+        )
+        sliced = rows[offset : offset + max(1, min(limit, 1000))]
+        runs = self.storage.query(
+            principal.tenant_id,
+            "run_records",
+            filters={"node_id": node_id},
+            order_by=[("created_at", "ASC")],
+        )
+        return {
+            "node_id": node_id,
+            "version": int(chain[-1]["version"]),
+            "total_commits": len(rows),
+            "offset": offset,
+            "commits": [self._row_to_commit_entry(r).model_dump() for r in sliced],
+            "runs": [
+                {
+                    "run_id": r["run_id"],
+                    "outcome": r["outcome"],
+                    "record_sha256": r["record_sha256"],
+                    "created_at": r["created_at"],
+                }
+                for r in runs
+            ],
+        }
+
+    def check_release(self, principal: Principal, *, node_id: str) -> dict[str, Any]:
+        view = self.open_node(principal, node_id=node_id)
+        planned = view.node.state.get("planned_run_ids") or []
+        if not isinstance(planned, list):
+            raise ValidationError("planned_run_ids must be a list of run ids")
+        missing: list[str] = []
+        logged: list[dict[str, Any]] = []
+        for run_id in planned:
+            row = self.storage.get_one(
+                principal.tenant_id, "run_records", {"run_id": str(run_id)}
+            )
+            if row is None:
+                missing.append(str(run_id))
+            else:
+                logged.append(
+                    {
+                        "run_id": row["run_id"],
+                        "outcome": row["outcome"],
+                        "record_sha256": row["record_sha256"],
+                    }
+                )
+        return {
+            "node_id": node_id,
+            "releasable": len(missing) == 0 and len(planned) > 0,
+            "planned_run_ids": planned,
+            "logged": logged,
+            "missing_run_ids": missing,
+        }
+
+    def doctor(self, tenant_id: str, principal: Principal | None = None) -> DoctorReport:
         """Audit cryptographic hash chains, folded state parity, contracts, gates, and rule caps."""
         validate_tenant_id(tenant_id)
         self.storage.init_tenant(tenant_id)
         issues: list[DoctorIssue] = []
 
         nodes = self.storage.query(tenant_id, "nodes", order_by=[("node_id", "ASC")])
+        if principal is not None:
+            nodes = self._filter_accessible_nodes(nodes, principal.allowed_roots)
+        allowed_ids = {n["node_id"] for n in nodes}
         commits = self.storage.query(
             tenant_id, "commits", order_by=[("node_id", "ASC"), ("node_version", "ASC")]
         )
+        if principal is not None and "*" not in principal.allowed_roots:
+            commits = [c for c in commits if c["node_id"] in allowed_ids]
         contracts = self.storage.query(tenant_id, "contracts", order_by=[("contract_id", "ASC")])
         gates = self.storage.query(tenant_id, "gates", order_by=[("gate_id", "ASC")])
         rules = self.storage.query(tenant_id, "rules", order_by=[("rule_id", "ASC")])
@@ -1492,21 +1914,37 @@ class SpineEngine:
                     )
 
             node_commits = commits_by_node[nid]
-            if len(node_commits) != int(n["version"]):
+            expected_count = int(n["version"]) + 1
+            if len(node_commits) != expected_count:
                 issues.append(
                     DoctorIssue(
                         code="NODE_VERSION_COUNT_MISMATCH",
                         table="nodes",
                         record_id=nid,
-                        message=f"Node version is {n['version']} but found {len(node_commits)} commits",
+                        message=(
+                            f"Node version is {n['version']} but found {len(node_commits)} commits "
+                            f"(expected {expected_count} including genesis)"
+                        ),
+                    )
+                )
+            if not node_commits or node_commits[0]["kind"] != "genesis" or int(node_commits[0]["node_version"]) != 0:
+                issues.append(
+                    DoctorIssue(
+                        code="MISSING_GENESIS",
+                        table="nodes",
+                        record_id=nid,
+                        message="Node is missing a version-0 genesis commit covering creation values",
                     )
                 )
 
             expected_prev = ""
             folded_state_deltas: dict[str, Any] = {}
             folded_promise_deltas: dict[str, Any] = {}
+            folded_tags: list[str] | None = None
+            genesis_baseline = False
+            baseline_version = 0
 
-            for idx, c in enumerate(node_commits, start=1):
+            for idx, c in enumerate(node_commits, start=0):
                 c_ver = int(c["node_version"])
                 if c_ver != idx:
                     issues.append(
@@ -1558,6 +1996,7 @@ class SpineEngine:
                         summary=c["summary"],
                         patch_json=c["patch_json"],
                         created_at=c["created_at"],
+                        reason=c.get("reason") or "",
                     )
                     if recomputed != c["event_hash"]:
                         issues.append(
@@ -1568,16 +2007,35 @@ class SpineEngine:
                                 message=f"event_hash mismatch at {nid} v{c_ver}",
                             )
                         )
-                    if c["kind"] == "promise_amend":
+                    if c["kind"] == "genesis":
+                        genesis_baseline = bool(c_patch.get("legacy_baseline"))
+                        baseline_version = int(c_patch.get("baseline_version") or 0)
+                        if isinstance(c_patch.get("promise"), dict):
+                            folded_promise_deltas = dict(c_patch["promise"])
+                        if isinstance(c_patch.get("state"), dict):
+                            folded_state_deltas = dict(c_patch["state"])
+                        if isinstance(c_patch.get("tags"), list):
+                            folded_tags = list(c_patch["tags"])
+                    elif genesis_baseline and c_ver <= baseline_version:
+                        pass
+                    elif c["kind"] == "promise_amend":
                         if "promise" in c_patch and isinstance(c_patch["promise"], dict):
                             folded_promise_deltas.update(c_patch["promise"])
                             for pk, pv in c_patch.items():
-                                if pk != "promise":
+                                if pk not in ("promise", "_tags"):
                                     folded_state_deltas[pk] = pv
                         else:
-                            folded_promise_deltas.update(c_patch)
+                            folded_promise_deltas.update(
+                                {k: v for k, v in c_patch.items() if k != "_tags"}
+                            )
+                        if isinstance(c_patch.get("_tags"), list):
+                            folded_tags = list(c_patch["_tags"])
                     else:
-                        folded_state_deltas.update(c_patch)
+                        for pk, pv in c_patch.items():
+                            if pk != "_tags":
+                                folded_state_deltas[pk] = pv
+                        if isinstance(c_patch.get("_tags"), list):
+                            folded_tags = list(c_patch["_tags"])
                 except Exception as exc:
                     issues.append(
                         DoctorIssue(
@@ -1600,6 +2058,16 @@ class SpineEngine:
                             message=f"Materialized state_json[{k!r}] != folded commit value",
                         )
                     )
+            for k in node_state:
+                if k not in folded_state_deltas:
+                    issues.append(
+                        DoctorIssue(
+                            code="STATE_FOLD_DRIFT",
+                            table="nodes",
+                            record_id=nid,
+                            message=f"Materialized state_json[{k!r}] is not covered by the commit chain",
+                        )
+                    )
             for k, v in folded_promise_deltas.items():
                 if node_promise.get(k) != v:
                     issues.append(
@@ -1607,7 +2075,75 @@ class SpineEngine:
                             code="PROMISE_FOLD_DRIFT",
                             table="nodes",
                             record_id=nid,
-                            message=f"Materialized promise_json[{k!r}] != folded promise_amend value",
+                            message=f"Materialized promise_json[{k!r}] != folded promise value",
+                        )
+                    )
+            for k in node_promise:
+                if k not in folded_promise_deltas:
+                    issues.append(
+                        DoctorIssue(
+                            code="PROMISE_FOLD_DRIFT",
+                            table="nodes",
+                            record_id=nid,
+                            message=f"Materialized promise_json[{k!r}] is not covered by the commit chain",
+                        )
+                    )
+            if folded_tags is not None and json.loads(n["tags_json"]) != folded_tags:
+                issues.append(
+                    DoctorIssue(
+                        code="TAGS_FOLD_DRIFT",
+                        table="nodes",
+                        record_id=nid,
+                        message="Materialized tags_json != folded genesis/amend tags",
+                    )
+                )
+
+        # Run-record hashes and checkpoint signatures
+        try:
+            run_rows = self.storage.query(tenant_id, "run_records")
+        except Exception:
+            run_rows = []
+        if principal is not None and "*" not in principal.allowed_roots:
+            run_rows = [r for r in run_rows if r["node_id"] in allowed_ids]
+        for run in run_rows:
+            try:
+                rec = json.loads(run["record_json"])
+                body = {k: v for k, v in rec.items() if k != "integrity"}
+                expected = sha256_hex(canonical_json(body))
+                if expected != run["record_sha256"]:
+                    issues.append(
+                        DoctorIssue(
+                            code="RUN_HASH_MISMATCH",
+                            table="run_records",
+                            record_id=run["run_id"],
+                            message="Run record SHA-256 does not match canonical body",
+                        )
+                    )
+            except Exception as exc:
+                issues.append(
+                    DoctorIssue(
+                        code="INVALID_RUN_RECORD",
+                        table="run_records",
+                        record_id=run["run_id"],
+                        message=str(exc),
+                    )
+                )
+
+        try:
+            checkpoints = self.storage.query(tenant_id, "checkpoints")
+        except Exception:
+            checkpoints = []
+        if principal is None or "*" in principal.allowed_roots:
+            for ckpt in checkpoints:
+                if not verify_ed25519_signature(
+                    ckpt["pubkey"], ckpt["payload_json"].encode("utf-8"), ckpt["signature"]
+                ):
+                    issues.append(
+                        DoctorIssue(
+                            code="CHECKPOINT_INVALID_SIGNATURE",
+                            table="checkpoints",
+                            record_id=ckpt["checkpoint_id"],
+                            message="Checkpoint signature verification failed",
                         )
                     )
 
@@ -1943,6 +2479,7 @@ class SpineEngine:
             prev_hash=row["prev_hash"],
             event_hash=row["event_hash"],
             created_at=row["created_at"],
+            reason=row.get("reason") or "",
         )
 
     @staticmethod

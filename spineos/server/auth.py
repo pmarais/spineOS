@@ -100,6 +100,22 @@ class Authenticator:
         row = self.storage.resolve_token(tok_hash)
         if row is None:
             raise AuthenticationError("Invalid or unknown Bearer token")
+        if int(row.get("revoked") or 0) == 1:
+            raise AuthenticationError("Bearer token has been revoked")
+        expires_at = row.get("expires_at")
+        if expires_at:
+            from datetime import datetime, timezone
+
+            try:
+                exp = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+                if exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                if exp < datetime.now(timezone.utc):
+                    raise AuthenticationError("Bearer token has expired")
+            except AuthenticationError:
+                raise
+            except ValueError:
+                raise AuthenticationError("Bearer token has an invalid expiry")
 
         clean_delegated = self._validate_delegated(row["role"], delegated_actor)
         return Principal(
